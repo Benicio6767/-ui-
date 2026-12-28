@@ -1,4 +1,4 @@
--- DockUI v1.3.0 | Original client-side Roblox Studio UI
+-- DockUI v2.0.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -417,7 +417,7 @@ function Tab:Dock(title, options)
 		TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSansBold})
 	inset(panel.header,8)
 	panel.pinButton=ui:_button(header,"P",{Position=UDim2.new(1,-99,0,3),Size=offset(30,26),TextSize=13})
-	panel.pinButton.Activated:Connect(function() if not ui.locked then panel:SetAutoHide(not panel.autoHidden) end end)
+	panel.pinButton.Activated:Connect(function() if not ui.locked and panel.dockable~=false then panel:SetAutoHide(not panel.autoHidden) end end)
 	panel.dockButton=ui:_button(header,"↗",{Position=UDim2.new(1,-66,0,3),Size=offset(30,26),TextSize=15})
 	panel.collapse=ui:_button(header,"−",{Position=UDim2.new(1,-33,0,3),Size=offset(30,26),TextSize=16})
 	panel.body=ui:_scroll(panel.frame,{Position=offset(0,HEADER),Size=UDim2.new(1,0,1,-HEADER)})
@@ -426,7 +426,7 @@ function Tab:Dock(title, options)
 	panel.grip=ui:_button(panel.frame,"╱",{AnchorPoint=Vector2.new(1,1),Position=UDim2.fromScale(1,1),Size=offset(22,20),ZIndex=3})
 	panel.list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() panel:_measure() end)
 	panel.dockButton.Activated:Connect(function()
-		if ui.locked then return end
+		if ui.locked or panel.dockable==false then return end
 		if panel.side=="floating" then
 			if panel.external then ui:SelectTab(panel.tab) end
 			panel:Dock(panel.lastSide)
@@ -435,7 +435,7 @@ function Tab:Dock(title, options)
 	panel.collapse.Activated:Connect(function() panel:SetCollapsed(not panel.collapsed) end)
 	panel.header.InputBegan:Connect(function(input) panel:_drag(input) end)
 	panel.grip.InputBegan:Connect(function(input)
-		if ui.locked or panel.side~="floating" or panel.collapsed then return end
+		if ui.locked or panel.resizable==false or panel.side~="floating" or panel.collapsed then return end
 		local w,h=panel.frame.AbsoluteSize.X,panel.frame.AbsoluteSize.Y
 		ui:_raise(panel)
 		ui:_begin(input,function(_,delta)
@@ -3445,12 +3445,12 @@ function Tab:Dock(title,options)
  p.detachButton=ui:_button(header,"Out",{Position=UDim2.new(1,-132,0,3),Size=offset(30,26),TextSize=12})
  p.header.Size=size(-134,HEADER)
  p.detachButton.Activated:Connect(function()
-  if ui.locked then return end
+  if ui.locked or p.dockable==false then return end
   if p.external then ui:SelectTab(p.tab);p:Float() else p:Detach() end
  end)
  -- On very narrow stacks, avoid covering the title; drag-out remains available.
  local function fitHeader()
-  local show=header.AbsoluteSize.X>=220
+  local show=header.AbsoluteSize.X>=220 and p.dockable~=false
   p.detachButton.Visible=show;p.header.Size=size(show and -134 or -101,HEADER)
  end
  header:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitHeader);fitHeader()
@@ -3501,18 +3501,21 @@ function DockUI:_showExternalPreview(panel,state,internal)
 end
 function Panel:_drag(input)
  local t,ui=self.tab,self.ui
- if ui.locked or self.destroyed then return end
+ if ui.locked or self.destroyed or self.draggable==false then return end
  if ui.manager then ui:Focus() end
  local moved=false
  local initial=self.frame.AbsolutePosition-ui.root.AbsolutePosition
  local startTree=Tree.copy(t.tree)
  local startSide,startLast,startAuto,startPeek=self.side,self.lastSide,self.autoHidden,self.peek
+ local startMode,startDetails=self:GetPlacement()
+ local startPlacement=startMode..":"..tostring(type(startDetails)=="table" and (startDetails.edge or "") or startDetails)
  local startExt=self.external and copyDict(self.external)
  local oldX,oldY=self.x,self.y
  local origin=initial
  local startPointer=pointer(input)-ui.root.AbsolutePosition
  local fraction=math.clamp((startPointer.X-initial.X)/math.max(1,self.frame.AbsoluteSize.X),0,1)
  local function targets(at)
+  if self.dockable==false then return nil,nil end
   local ext=ui:_externalTarget(at,self,self.external.x,self.external.y)
   local inside=not ext and ui.visible and ui.current==t and t:_hit(at) or nil
   return ext,inside
@@ -3538,10 +3541,11 @@ function Panel:_drag(input)
    self:_refresh();t:_layout();if startExt then ui:_placeExternal(self) end
    return
   end
-  if ui.visible and ui.current~=t and contains(at,ui.workspace.AbsolutePosition,ui.workspace.AbsoluteSize) then
+  if self.dockable~=false and ui.visible and ui.current~=t and contains(at,ui.workspace.AbsolutePosition,ui.workspace.AbsoluteSize) then
    ui:SelectTab(t)
   end
   local ext,inside=targets(at)
+  local eventDepth=self.placementEventDepth or 0;self.placementEventDepth=eventDepth+1
   if ext then self:_setExternal(ext)
   elseif inside then
    self.external=nil;self.side=inside.side;self.lastSide=inside.side;self.autoHidden=false;self.peek=false
@@ -3549,10 +3553,13 @@ function Panel:_drag(input)
    elseif inside.node then t.tree=Tree.insert(t.tree,inside.node,self.id,inside.side,.3)
    else t.tree=Tree.stack(self.id) end
    self:_refresh();t:_layout()
-  elseif ui.visible and ui.current==t and contains(at,t.page.AbsolutePosition,t.page.AbsoluteSize) then
+  elseif self.dockable~=false and ui.visible and ui.current==t and contains(at,t.page.AbsolutePosition,t.page.AbsoluteSize) then
    local page=t.page.AbsolutePosition-ui.root.AbsolutePosition
    self:Float(self.external.x-page.X,self.external.y-page.Y)
   end
+  self.placementEventDepth=eventDepth
+  local mode,details=self:GetPlacement();local finishPlacement=mode..":"..tostring(type(details)=="table" and (details.edge or "") or details)
+  if startPlacement~=finishPlacement then ui:Emit("panel.placement",self,finishPlacement,startPlacement) end
  end)
 end
 local externalMove=DockUI._moveWindow
@@ -3678,5 +3685,1645 @@ function DockUI:ValidateInvariants()
   end
  end
  return ok and #issues==0,issues
+end
+
+-- v1.4.0: custom window surfaces and native GUI mounting.
+do
+ DockUI.VERSION="1.4.0"
+ local function chromeOptions(options,previous)
+  local out=copyDict(previous)
+  for _,key in ipairs({"TitleBar","Border","Background","Draggable","Dockable","Resizable"}) do
+   if options[key]~=nil then out[key]=options[key]~=false elseif out[key]==nil then out[key]=true end
+  end
+  return out
+ end
+ local function applyPanelChrome(panel)
+  local c=panel.customChrome
+  if not c then return end
+  panel.draggable=c.Draggable;panel.dockable=c.Dockable;panel.resizable=c.Resizable
+  panel.header.Parent.Visible=c.TitleBar
+  panel.pinButton.Visible=c.Dockable;panel.dockButton.Visible=c.Dockable
+  if panel.detachButton then panel.detachButton.Visible=c.Dockable and panel.header.Parent.AbsoluteSize.X>=220 end
+  panel.grip.Visible=c.Resizable and panel.side=="floating" and not panel.collapsed
+  local top=c.TitleBar and HEADER or 0
+  local bottom=panel.side=="floating" and c.Resizable and 20 or 0
+  if panel.nativeCanvas then
+   panel.body.Visible=false
+   panel.nativeCanvas.Visible=not panel.collapsed
+   panel.nativeCanvas.Position=offset(0,top)
+   panel.nativeCanvas.Size=UDim2.new(1,0,1,-top-bottom)
+  else
+   panel.body.Position=offset(0,top)
+   panel.body.Size=UDim2.new(1,0,1,-top-bottom)
+  end
+  local entry=panel.ui.appearanceObjects and panel.ui.appearanceObjects[panel.frame]
+  if entry then entry.customInvisible=not c.Background;panel.ui:_applyAppearanceObject(panel.frame,entry) end
+  local stroke=panel.frame:FindFirstChildOfClass("UIStroke")
+  if stroke then
+   local e=panel.ui.appearanceObjects and panel.ui.appearanceObjects[stroke]
+   if e then e.customInvisible=not c.Border;panel.ui:_applyAppearanceObject(stroke,e) else stroke.Enabled=c.Border end
+  end
+ end
+ local previousStyle=DockUI._applyAppearanceObject
+ function DockUI:_applyAppearanceObject(obj,entry)
+  previousStyle(self,obj,entry)
+  if obj.Parent and entry.customInvisible then
+   if entry.role=="stroke" then obj.Enabled=false else obj.BackgroundTransparency=1 end
+  end
+ end
+ local previousRefresh=Panel._refresh
+ function Panel:_refresh()
+  previousRefresh(self);applyPanelChrome(self)
+ end
+ function Panel:SetChrome(options)
+  assert(type(options)=="table","Expected chrome options")
+  self.customChrome=chromeOptions(options,self.customChrome)
+  applyPanelChrome(self);return self
+ end
+ function Panel:GetChrome() return chromeOptions({},self.customChrome) end
+ function Panel:GetFrame() return self.frame end
+ function Panel:GetHeaderContainer() return self.header.Parent end
+ function Panel:GetContentContainer() return self.nativeCanvas or self.body end
+ function Panel:MountNative(properties)
+  assert(not self.destroyed,"Panel unavailable")
+  if not self.nativeCanvas then
+   -- Existing standard widgets remain intact; raw windows use their own independent canvas.
+   self.nativeCanvas=make("Frame",{Name="NativeContent",BackgroundTransparency=1,ClipsDescendants=true,Active=false},self.frame)
+   self:SetChrome({})
+  end
+  for key,value in pairs(properties or {}) do
+   if key~="Parent" and key~="Position" and key~="Size" and key~="Visible" then self.nativeCanvas[key]=value end
+  end
+  return self.nativeCanvas
+ end
+ function Panel:UseStandardContent()
+  if self.nativeCanvas then
+   discard(self.ui,self.nativeCanvas);self.nativeCanvas=nil
+  end
+  self.body.Visible=not self.collapsed;self:_refresh();return self
+ end
+ function Panel:SetDragHandle(handle)
+  assert(not self.destroyed,"Panel unavailable")
+  if self.customDragConnection then self.customDragConnection:Disconnect();self.customDragConnection=nil end
+  if handle then
+   assert(handle:IsA("GuiObject") and (handle==self.frame or handle:IsDescendantOf(self.frame)),"Drag handle must belong to the panel")
+   handle.Active=true
+   self.customDragConnection=handle.InputBegan:Connect(function(input) if starts(input) then self:_drag(input) end end)
+  end
+  return self
+ end
+ function Panel:SetWindowSize(w,h)
+  self.floatW=bounded(w,self.floatW,100,10000);self.floatH=bounded(h,self.floatH,80,10000)
+  if self.external then self.ui:_placeExternal(self) elseif self.side=="floating" then self.tab:_clampFloat(self) end
+  self.ui:CheckpointLayout();return self
+ end
+ function Panel:SetWindowPosition(x,y)
+  if self.external then self:Detach(x,y) elseif self.side=="floating" then self:Float(x,y) end
+  return self
+ end
+ function Panel:GetWindowRect()
+  local p=self.frame.AbsolutePosition-self.ui.root.AbsolutePosition
+  local s=self.frame.AbsoluteSize
+  return {x=p.X,y=p.Y,w=s.X,h=s.Y}
+ end
+ function DockUI:GetRootContainer() return self.root end
+ function DockUI:GetWindowContainer() return self.main end
+ function DockUI:GetContentContainer() return self.workspace end
+ function DockUI:CreateWindow(options)
+  assert(type(options)=="table","Expected window options")
+  self.customWindowSerial=(self.customWindowSerial or 0)+1
+  local title=options.Title or options.title or "Custom window"
+  local tab=options.Tab
+  if type(tab)=="string" then tab=self:Tab(tab) end
+  tab=tab or self.current or self.home
+  assert(tab.ui==self and not tab.destroyed,"Invalid window tab")
+  local opts={id=options.Id or options.id or ("custom_window_"..self.customWindowSerial),
+   side=options.Side or "floating",width=options.Width or 480,height=options.Height or 320,
+   x=options.X or 48,y=options.Y or 48,icon=options.Icon}
+  local panel=tab:Dock(title,opts)
+  panel:SetChrome(options)
+  if options.Native~=false then panel:MountNative(options.ContentProperties) end
+  if options.Detached~=false then panel:Detach(opts.x,opts.y,opts.width,opts.height) end
+  return panel
+ end
+ -- GUI constructors for advanced users; no auto-layout or hidden network dependencies.
+ function DockUI:CreateNative(class,parent,properties,styleRole)
+  assert(type(class)=="string" and parent~=nil,"Expected native class and parent")
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"Native parent must belong to this DockUI")
+  local props=copyDict(properties);props.Parent=nil
+  local obj=make(class,props,parent)
+  if styleRole then self:StyleObject(obj,styleRole) end
+  return obj
+ end
+ local previousDestroy=Panel.Destroy
+ function Panel:Destroy()
+  if self.customDragConnection then self.customDragConnection:Disconnect();self.customDragConnection=nil end
+  return previousDestroy(self)
+ end
+ -- Persist declarative chrome only; native instances and callbacks are never serialized.
+ local previousValidate=DockUI.ValidateLayout
+ function DockUI.ValidateLayout(data)
+  local clean,err=previousValidate(data)
+  if not clean then return nil,err end
+  for name,records in pairs(clean.tabs) do
+   for id,record in pairs(records) do
+    if id~="_dockTree" and type(data.tabs[name][id].chrome)=="table" then
+     record.chrome=chromeOptions(data.tabs[name][id].chrome)
+    end
+   end
+  end
+  return clean
+ end
+ local previousSnapshot=DockUI.GetLayout
+ function DockUI:GetLayout()
+  local data=previousSnapshot(self)
+  for _,t in ipairs(self.tabs) do for _,p in ipairs(t.panels) do
+   if p.customChrome then data.tabs[t.name][p.id].chrome=p:GetChrome() end
+  end end
+  return data
+ end
+ local previousRestore=DockUI.ApplyLayout
+ function DockUI:ApplyLayout(data)
+  local clean,err=DockUI.ValidateLayout(data)
+  if not clean then return false,err end
+  local ok,why=previousRestore(self,clean)
+  if not ok then return false,why end
+  for _,t in ipairs(self.tabs) do
+   for _,p in ipairs(t.panels) do
+    local r=clean.tabs[t.name] and clean.tabs[t.name][p.id]
+    if r and r.chrome then p:SetChrome(r.chrome) end
+   end
+  end
+  return true
+ end
+ historyWrap(Panel,"SetChrome",function(p) return p.ui end)
+ historyWrap(DockUI,"ApplyLayout",function(ui) return ui end)
+end
+
+-- v1.5.0: component SDK with scoped state and lifetime.
+do
+ DockUI.VERSION="1.5.0"
+ local registry={}
+ local Context,Component={},{}
+ Context.__index=Context;Component.__index=Component
+ DockUI.ComponentContext=Context
+ local function validComponentName(name)
+  return type(name)=="string" and #name>0 and #name<=80 and name:match("^[%w_./%-]+$")~=nil
+ end
+ function DockUI:RegisterComponent(name,builder)
+  if not validComponentName(name) or type(builder)~="function" then return false,"Invalid component name or builder" end
+  local target
+  if self==DockUI then target=registry else self.componentRegistry=self.componentRegistry or {};target=self.componentRegistry end
+  target[name]=builder;return true
+ end
+ function DockUI:UnregisterComponent(name)
+  local target=self==DockUI and registry or self.componentRegistry
+  if not target or not target[name] then return false end
+  target[name]=nil;return true
+ end
+ function DockUI:GetComponents()
+  local names={};for k in pairs(registry) do names[k]=true end
+  for k in pairs(self.componentRegistry or {}) do names[k]=true end
+  local out={};for k in pairs(names) do table.insert(out,k) end;table.sort(out);return out
+ end
+ function Context:GetRoot() return self.root end
+ function Context:GetUI() return self.ui end
+ function Context:Token(name) return self.ui.palette[name] end
+ function Context:Style(obj,role) return self.ui:StyleObject(obj,role) end
+ function Context:Paint(obj,property,token)
+  assert(self.ui.palette[token],"Unknown theme token")
+  self.ui:_paint(obj,property,token);return obj
+ end
+ function Context:OnCleanup(callback)
+  assert(type(callback)=="function","Expected cleanup callback")
+  if self.closed then call(callback) else table.insert(self.cleanups,callback) end
+  return callback
+ end
+ function Context:Connect(signal,callback)
+  assert(not self.closed and type(callback)=="function","Component unavailable")
+  local connection=signal:Connect(callback)
+  self:OnCleanup(function() connection:Disconnect() end)
+  return connection
+ end
+ function Context:Create(class,properties,parent,role)
+  parent=parent or self.root
+  assert(not self.closed and (parent==self.root or parent:IsDescendantOf(self.root)),"Component parent outside scope")
+  return self.ui:CreateNative(class,parent,properties,role)
+ end
+ function Context:Frame(properties,parent,role)
+  return self:Create("Frame",properties,parent,role)
+ end
+ function Context:Text(text,properties,parent)
+  local p=copyDict(properties);p.Text=tostring(text or p.Text or "");p.BackgroundTransparency=p.BackgroundTransparency or 1
+  p.Font=p.Font or Enum.Font.BuilderSans;p.TextSize=p.TextSize or 14
+  local obj=self:Create("TextLabel",p,parent)
+  if not p.TextColor3 then self:Paint(obj,"TextColor3","text") end
+  return obj
+ end
+ function Context:Button(text,callback,properties,parent)
+  local p=copyDict(properties);p.Text=tostring(text or "");p.Font=p.Font or Enum.Font.BuilderSansMedium
+  p.TextSize=p.TextSize or 14
+  local obj=self:Create("TextButton",p,parent,"control")
+  if not p.BackgroundColor3 then self:Paint(obj,"BackgroundColor3","field") end
+  if not p.TextColor3 then self:Paint(obj,"TextColor3","text") end
+  if callback then self:Connect(obj.Activated,callback) end
+  return obj
+ end
+ function Context:Image(asset,properties,parent)
+  local p=copyDict(properties);p.Image=type(asset)=="number" and ("rbxassetid://"..tostring(asset)) or tostring(asset or "")
+  p.BackgroundTransparency=p.BackgroundTransparency or 1
+  return self:Create("ImageLabel",p,parent,"image")
+ end
+ function Context:Icon(name,properties,parent)
+  local p=copyDict(properties);local data=self.ui:ResolveIcon(name)
+  p.Image=data and data.Image or "";p.ImageRectSize=data and data.ImageRectSize or Vector2.new(0,0)
+  p.ImageRectOffset=data and data.ImageRectOffset or Vector2.new(0,0)
+  p.BackgroundTransparency=1;p.ScaleType=Enum.ScaleType.Fit
+  local obj=self:Create("ImageLabel",p,parent)
+  if not p.ImageColor3 then self:Paint(obj,"ImageColor3","text") end
+  return obj
+ end
+ function Context:State(initial)
+  local value=initial;local listeners={}
+  local cell={}
+  function cell:Get() return value end
+  function cell:Set(nextValue)
+   if value==nextValue then return end
+   value=nextValue
+   local snapshot={};for i,fn in ipairs(listeners) do snapshot[i]=fn end
+   for _,fn in ipairs(snapshot) do if table.find(listeners,fn) then call(fn,value) end end
+  end
+  function cell:Subscribe(fn)
+   assert(type(fn)=="function","Expected state listener")
+   table.insert(listeners,fn)
+   return function() local i=table.find(listeners,fn);if i then table.remove(listeners,i) end end
+  end
+  self:OnCleanup(function() table.clear(listeners) end)
+  return cell
+ end
+ local function closeContext(ctx)
+  if not ctx or ctx.closed then return end
+  ctx.closed=true
+  for i=#ctx.cleanups,1,-1 do call(ctx.cleanups[i]) end
+  table.clear(ctx.cleanups)
+  if ctx.root.Parent then discard(ctx.ui,ctx.root) end
+ end
+ local function buildComponent(handle,props)
+  local root=make("Frame",{Name="ComponentContent",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Visible=false},handle.host)
+  local ctx=setmetatable({ui=handle.ui,root=root,cleanups={},closed=false},Context)
+  local ok,value=pcall(handle.builder,ctx,props)
+  if handle.destroyed or handle.ui.unloaded or handle.ui.frameworkClosing then closeContext(ctx);return nil,"Component destroyed during build" end
+  if not ok then closeContext(ctx);return nil,tostring(value) end
+  if type(value)=="table" and value.Destroy and type(value.Destroy)=="function" then
+   -- Descriptors are optional. Native instances are owned by the context tree.
+   if type(value.Update)=="function" or value.ComponentDescriptor==true then ctx:OnCleanup(function() value:Destroy() end) end
+  end
+  return {ctx=ctx,value=value}
+ end
+ function Component:GetRoot() return self.host end
+ function Component:GetProps() return copyDict(self.props) end
+ function Component:GetValue() return self.current and self.current.value end
+ function Component:Update(values)
+  if self.destroyed or self.updating then return false,"Component destroyed or updating" end
+  if values~=nil and type(values)~="table" then return false,"Expected props table" end
+  self.updating=true
+  local new=copyDict(self.props)
+  for k,v in pairs(values or {}) do new[k]=v end
+  local value=self.current and self.current.value
+  if type(value)=="table" and type(value.Update)=="function" then
+   local ok,err=pcall(value.Update,value,new)
+   self.updating=false
+   if not ok or self.destroyed then return false,tostring(err or "Component destroyed") end
+   self.props=new;return true
+  end
+  local built,err=buildComponent(self,new)
+  self.updating=false
+  if not built then return false,err end
+  if self.current then closeContext(self.current.ctx) end
+  if self.destroyed then closeContext(built.ctx);return false,"Component destroyed during cleanup" end
+  self.current=built;self.props=new;built.ctx.root.Visible=true
+  return true
+ end
+ function Component:SetProps(values) return self:Update(values) end
+ function Component:_dispose(fromHost)
+  if self.destroyed then return end
+  self.destroyed=true
+  if self.ui.componentHandles then self.ui.componentHandles[self]=nil end
+  if self.current then closeContext(self.current.ctx);self.current=nil end
+  if not fromHost and self.host.Parent then discard(self.ui,self.host) end
+  if not fromHost and self.row and self.row.Parent then discard(self.ui,self.row) end
+ end
+ function Component:Destroy() self:_dispose(false) end
+ function DockUI:MountComponent(name,parent,props,options)
+  local builder=(self.componentRegistry and self.componentRegistry[name]) or registry[name]
+  if not builder then return nil,"Unknown component: "..tostring(name) end
+  if self.unloaded or self.frameworkClosing or self.releaseClosing or not parent or not (parent==self.root or parent:IsDescendantOf(self.root)) then return nil,"Invalid component parent" end
+  options=options or {}
+  local host=make("Frame",{Name="Component_"..name,Size=options.Size or UDim2.fromScale(1,1),
+   Position=options.Position or offset(0,0),BackgroundTransparency=1,ClipsDescendants=options.Clip~=false},parent)
+  local handle=setmetatable({ui=self,host=host,builder=builder,props=copyDict(props),destroyed=false},Component)
+  self.componentHandles=self.componentHandles or {};self.componentHandles[handle]=handle
+  host.Destroying:Connect(function() handle:_dispose(true) end)
+  local built,err=buildComponent(handle,handle.props)
+  if not built then handle:Destroy();return nil,err end
+  handle.current=built;built.ctx.root.Visible=true
+  return handle
+ end
+ function Panel:Component(name,props,options)
+  options=options or {}
+  if self.nativeCanvas then return self.ui:MountComponent(name,self.nativeCanvas,props,options) end
+  local row=self:_row(bounded(options.Height,44,1,2000))
+  local handle,err=self.ui:MountComponent(name,row,props,options)
+  if not handle then discard(self.ui,row);return nil,err end
+  handle.row=row
+  return handle
+ end
+ function Context:Component(name,props,options,parent)
+  parent=parent or self.root
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"Component parent outside scope")
+  local handle,err=self.ui:MountComponent(name,parent,props,options)
+  if handle then self:OnCleanup(function() handle:Destroy() end) end
+  return handle,err
+ end
+end
+
+-- v1.6.0: retained layout engine for native surfaces and components.
+do
+ DockUI.VERSION="1.6.0"
+ local Layout={};Layout.__index=Layout
+ local MODES={Horizontal=true,Vertical=true,Grid=true,Absolute=true,Overlay=true,Flex=true}
+ local function number(v,default,min,max) return bounded(v,default,min or 0,max or 10000) end
+ local function padding(value)
+  if type(value)=="number" then local v=number(value,0);return v,v,v,v end
+  value=type(value)=="table" and value or {}
+  return number(value.left,0),number(value.top,0),number(value.right,0),number(value.bottom,0)
+ end
+ local function normalizeLayout(opts)
+  local o=copyDict(opts)
+  o.Mode=MODES[o.Mode] and o.Mode or "Vertical"
+  o.Gap=number(o.Gap,6,0,1000)
+  o.Direction=o.Direction=="Vertical" and "Vertical" or "Horizontal"
+  o.Align=o.Align or "Stretch";o.Justify=o.Justify or "Start"
+  o.Columns=math.floor(number(o.Columns,0,0,64))
+  o.MinCellWidth=number(o.MinCellWidth,120,1,10000);o.RowHeight=number(o.RowHeight,40,1,10000)
+  return o
+ end
+ local function place(item,x,y,w,h)
+  if not item.object.Parent then return end
+  item.object.Position=offset(math.floor(x+.5),math.floor(y+.5))
+  item.object.Size=offset(math.max(0,math.floor(w+.5)),math.max(0,math.floor(h+.5)))
+ end
+ local function dimension(spec,key,default,max)
+  return number(spec[key],default,0,max or 10000)
+ end
+ local function alignPos(align,available,amount)
+  if align=="Center" then return (available-amount)/2 elseif align=="End" then return available-amount end
+  return 0
+ end
+ local function mainSize(item,horizontal)
+  local v=item.options
+  return dimension(v,"Basis",dimension(v,horizontal and "Width" or "Height",horizontal and 100 or 32))
+ end
+ local function crossSize(item,horizontal,available,align)
+  if align=="Stretch" then return available end
+  return math.min(available,dimension(item.options,horizontal and "Height" or "Width",horizontal and 32 or 100))
+ end
+ function Layout:Update()
+  if self.destroyed or not self.parent.Parent or self.updating then return self end
+  self.updating=true
+  local o=self.options;local a=self.parent.AbsoluteSize
+  local l,t,r,b=padding(o.Padding)
+  local w,h=math.max(0,a.X-l-r),math.max(0,a.Y-t-b)
+  local gap=o.Gap
+  local items={}
+  for _,item in ipairs(self.items) do
+   if item.object.Parent==self.parent and item.object.Visible~=false then table.insert(items,item) end
+  end
+  table.sort(items,function(a1,b1) local oa,ob=finite(a1.options.Order,a1.serial),finite(b1.options.Order,b1.serial);if oa==ob then return a1.serial<b1.serial end;return oa<ob end)
+  local contentW,contentH=0,0
+  if o.Mode=="Absolute" or o.Mode=="Overlay" then
+   for _,item in ipairs(items) do
+    local v=item.options;local iw=dimension(v,"Width",w);local ih=dimension(v,"Height",h)
+    local x=o.Mode=="Overlay" and alignPos(v.AlignX or "Start",w,iw) or number(v.X,0,-10000,10000)
+    local y=o.Mode=="Overlay" and alignPos(v.AlignY or "Start",h,ih) or number(v.Y,0,-10000,10000)
+    place(item,l+x,t+y,iw,ih);contentW=math.max(contentW,x+iw);contentH=math.max(contentH,y+ih)
+   end
+  elseif o.Mode=="Grid" then
+   local cols=o.Columns>0 and o.Columns or math.max(1,math.floor((w+gap)/(o.MinCellWidth+gap)))
+   cols=math.max(1,math.min(64,cols))
+   local cw=math.max(0,(w-gap*(cols-1))/cols)
+   local y=0;local index=1
+   while index<=#items do
+    local rowH=o.RowHeight
+    for j=index,math.min(#items,index+cols-1) do rowH=math.max(rowH,dimension(items[j].options,"Height",o.RowHeight)) end
+    for j=index,math.min(#items,index+cols-1) do
+     local item=items[j];local col=j-index
+     place(item,l+col*(cw+gap),t+y,cw,rowH)
+    end
+    y=y+rowH+gap;index=index+cols
+   end
+   contentW=#items>0 and w or 0;contentH=math.max(0,y-gap)
+  else
+   local horizontal=o.Mode=="Horizontal" or (o.Mode=="Flex" and o.Direction=="Horizontal")
+   local main=horizontal and w or h;local cross=horizontal and h or w
+   local rows={};local current={items={},used=0}
+   local function flush() if #current.items>0 then table.insert(rows,current);current={items={},used=0} end end
+   for _,item in ipairs(items) do
+    local basis=mainSize(item,horizontal)
+    local min=dimension(item.options,"Min",0);local max=math.max(min,dimension(item.options,"Max",10000))
+    basis=math.clamp(basis,min,max)
+    local needed=basis+(#current.items>0 and gap or 0)
+    if o.Wrap==true and #current.items>0 and current.used+needed>main then flush();needed=basis end
+    table.insert(current.items,{item=item,basis=basis,min=min,max=max,grow=dimension(item.options,"Grow",0,1000),shrink=dimension(item.options,"Shrink",1,1000)})
+    current.used=current.used+needed
+   end
+   flush()
+   local crossCursor=0
+   for _,row in ipairs(rows) do
+    local rowCross=(o.Wrap==true) and 0 or cross
+    if o.Wrap==true then
+     for _,v in ipairs(row.items) do rowCross=math.max(rowCross,dimension(v.item.options,horizontal and "Height" or "Width",horizontal and 32 or 100)) end
+    end
+    local remaining=main-row.used
+    -- Distribute space in bounded passes so min/max constraints are respected.
+    for _=1,#row.items+1 do
+     if math.abs(remaining)<.01 then break end
+     local total=0
+     for _,v in ipairs(row.items) do
+      if remaining>0 and v.basis<v.max then total=total+v.grow
+      elseif remaining<0 and v.basis>v.min then total=total+v.shrink end
+     end
+     if total<=0 then break end
+     local changed=0
+     for _,v in ipairs(row.items) do
+      local weight=remaining>0 and (v.basis<v.max and v.grow or 0) or (v.basis>v.min and v.shrink or 0)
+      local before=v.basis
+      v.basis=math.clamp(before+remaining*weight/total,v.min,v.max)
+      changed=changed+v.basis-before
+     end
+     if math.abs(changed)<.01 then break end
+     remaining=remaining-changed
+    end
+    local spacing=gap;local cursor=alignPos(o.Justify,math.max(0,remaining),0)
+    if o.Justify=="SpaceBetween" and #row.items>1 then spacing=gap+math.max(0,remaining)/(#row.items-1);cursor=0 end
+    for _,v in ipairs(row.items) do
+     local align=v.item.options.Align or o.Align
+     local cs=crossSize(v.item,horizontal,rowCross,align)
+     local co=crossCursor+alignPos(align,rowCross,cs)
+     if horizontal then place(v.item,l+cursor,t+co,v.basis,cs) else place(v.item,l+co,t+cursor,cs,v.basis) end
+     cursor=cursor+v.basis+spacing
+    end
+    local used=math.max(0,cursor-spacing)
+    if horizontal then contentW=math.max(contentW,used);contentH=crossCursor+rowCross
+    else contentH=math.max(contentH,used);contentW=crossCursor+rowCross end
+    crossCursor=crossCursor+rowCross+gap
+   end
+  end
+  self.contentSize=Vector2.new(contentW+l+r,contentH+t+b)
+  if o.AutoCanvas and self.parent:IsA("ScrollingFrame") then self.parent.CanvasSize=offset(self.contentSize.X,self.contentSize.Y) end
+  self.updating=false
+  return self
+ end
+ function Layout:Add(object,opts)
+  assert(not self.destroyed and object:IsA("GuiObject") and object~=self.parent and not self.parent:IsDescendantOf(object),"Invalid layout item")
+  assert(not self.byObject[object],"Object already in layout")
+  self.ui.layoutItems=self.ui.layoutItems or {}
+  assert(not self.ui.layoutItems[object],"Remove object from its previous layout first")
+  self.serial=self.serial+1
+  local item={object=object,options=copyDict(opts),serial=self.serial}
+  self.byObject[object]=item;self.ui.layoutItems[object]=self;table.insert(self.items,item)
+  object.AnchorPoint=Vector2.new(0,0);object.Parent=self.parent
+  item.destroy=object.Destroying:Connect(function() self:Remove(object) end)
+  item.visible=object:GetPropertyChangedSignal("Visible"):Connect(function() self:Update() end)
+  item.parentChanged=object:GetPropertyChangedSignal("Parent"):Connect(function() if object.Parent~=self.parent then self:Remove(object) end end)
+  self:Update();return object
+ end
+ function Layout:Remove(object)
+  local item=self.byObject[object]
+  if not item then return false end
+  self.byObject[object]=nil
+  if self.ui.layoutItems and self.ui.layoutItems[object]==self then self.ui.layoutItems[object]=nil end
+  local i=table.find(self.items,item);if i then table.remove(self.items,i) end
+  item.destroy:Disconnect();item.visible:Disconnect();item.parentChanged:Disconnect()
+  self:Update();return true
+ end
+ function Layout:ConfigureItem(object,opts)
+  local item=self.byObject[object]
+  if not item then return false end
+  for k,v in pairs(opts or {}) do item.options[k]=v end
+  self:Update();return true
+ end
+ function Layout:SetOptions(opts)
+  local options=copyDict(self.options)
+  for k,v in pairs(opts or {}) do options[k]=v end
+  self.options=normalizeLayout(options);self:Update();return self
+ end
+ function Layout:GetContentSize() return self.contentSize or Vector2.new(0,0) end
+ function Layout:Destroy()
+  if self.destroyed then return end
+  self.destroyed=true
+  self.resize:Disconnect();self.parentDestroyed:Disconnect()
+  for _,item in ipairs(self.items) do
+   item.destroy:Disconnect();item.visible:Disconnect();item.parentChanged:Disconnect()
+   if self.ui.layoutItems and self.ui.layoutItems[item.object]==self then self.ui.layoutItems[item.object]=nil end
+  end
+  table.clear(self.items);table.clear(self.byObject)
+  if self.ui.layouts and self.ui.layouts[self.parent]==self then self.ui.layouts[self.parent]=nil end
+ end
+ function DockUI:CreateLayout(parent,opts)
+  assert(not self.unloaded and parent and parent:IsA("GuiObject") and (parent==self.root or parent:IsDescendantOf(self.root)),"Invalid layout parent")
+  assert(not parent:FindFirstChildOfClass("UIListLayout") and not parent:FindFirstChildOfClass("UIGridLayout"),"Use an unmanaged native container")
+  self.layouts=self.layouts or {}
+  assert(not self.layouts[parent],"Container already has a DockUI layout")
+  local layout=setmetatable({ui=self,parent=parent,options=normalizeLayout(opts),items={},byObject={},serial=0},Layout)
+  self.layouts[parent]=layout
+  layout.resize=parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() layout:Update() end)
+  layout.parentDestroyed=parent.Destroying:Connect(function() layout:Destroy() end)
+  layout:Update();return layout
+ end
+ function Panel:CreateLayout(options)
+  options=options or {}
+  local parent=self.nativeCanvas or self:_row(number(options.Height,160,1,2000))
+  return self.ui:CreateLayout(parent,options)
+ end
+ function DockUI.ComponentContext:Layout(options,parent)
+  parent=parent or self.root
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"Layout parent outside component")
+  local layout=self.ui:CreateLayout(parent,options)
+  self:OnCleanup(function() layout:Destroy() end);return layout
+ end
+ local cleanup=DockUI._cleanup
+ function DockUI:_cleanup()
+  if self.layouts then
+   local all={};for _,v in pairs(self.layouts) do table.insert(all,v) end
+   for _,v in ipairs(all) do v:Destroy() end
+  end
+  return cleanup(self)
+ end
+end
+
+-- v1.7.0: native retained DrawList. No executor Drawing API or network access.
+do
+ DockUI.VERSION="1.7.0"
+ local Draw,Shape={},{}
+ Draw.__index=Draw;Shape.__index=Shape
+ DockUI.DrawList=Draw;DockUI.DrawShape=Shape
+ local WHITE=Color3.fromRGB(255,255,255)
+ local function n(v,default,min,max) return bounded(v,default,min or -10000,max or 10000) end
+ local function opacity(s) return 1-n(s.Opacity,1,0,1) end
+ local function style(s) return type(s)=="table" and s or {} end
+ local function color(ui,obj,key,value,default)
+  if type(value)=="string" and ui.palette[value] then ui:_paint(obj,key,value)
+  else
+   if ui.colors[obj] then ui.colors[obj][key]=nil end
+   obj[key]=typeof(value)=="Color3" and value or default
+  end
+ end
+ local function part(shape,index,class)
+  local obj=shape.parts[index]
+  if obj and not obj:IsA(class) then discard(shape.draw.ui,obj);obj=nil end
+  if not obj then obj=make(class,{Name="Primitive_"..index,Active=false,BackgroundTransparency=1},shape.root);shape.parts[index]=obj end
+  obj.Visible=true;obj.ZIndex=shape.root.ZIndex
+  shape.used=math.max(shape.used,index)
+  return obj
+ end
+ local function decoration(shape,parent,class,name)
+  local obj=parent:FindFirstChild(name)
+  if not obj then obj=make(class,{Name=name},parent) end
+  return obj
+ end
+ local function box(obj,x,y,w,h)
+  obj.AnchorPoint=Vector2.new(0,0);obj.Position=offset(x,y);obj.Size=offset(math.max(0,w),math.max(0,h));obj.Rotation=0
+ end
+ local function fill(shape,obj,s)
+  obj.BackgroundTransparency=opacity(s)
+  color(shape.draw.ui,obj,"BackgroundColor3",s.Color or "text",shape.draw.ui.palette.text)
+ end
+ local function line(shape,index,x1,y1,x2,y2,s)
+  local obj=part(shape,index,"Frame")
+  local dx,dy=x2-x1,y2-y1
+  local len=math.sqrt(dx*dx+dy*dy)
+  obj.AnchorPoint=Vector2.new(.5,.5);obj.Position=offset((x1+x2)/2,(y1+y2)/2)
+  obj.Size=offset(math.max(1,len),n(s.Thickness,1,.5,100))
+  obj.Rotation=math.deg((math.atan2 or math.atan)(dy,dx));fill(shape,obj,s)
+ end
+ local function point(p)
+  local ok,x,y=pcall(function() return p.X or p.x or p[1],p.Y or p.y or p[2] end)
+  if not ok then return 0,0 end
+  return n(x,0),n(y,0)
+ end
+ local function rect(shape,x,y,w,h,s,filled,circle)
+  local obj=part(shape,1,"Frame");box(obj,x,y,w,h)
+  local corner=decoration(shape,obj,"UICorner","DrawCorner")
+  corner.CornerRadius=circle and UDim.new(.5,0) or UDim.new(0,n(s.Radius,0,0,1000))
+  if filled then fill(shape,obj,s)
+  else
+   obj.BackgroundTransparency=1
+   local stroke=decoration(shape,obj,"UIStroke","DrawStroke")
+   stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border;stroke.Thickness=n(s.Thickness,1,.5,100)
+   stroke.Transparency=opacity(s);color(shape.draw.ui,stroke,"Color",s.Color or "text",shape.draw.ui.palette.text)
+  end
+ end
+ local function triangleFill(shape,pts,s)
+  local lo=math.min(pts[1][2],pts[2][2],pts[3][2]);local hi=math.max(pts[1][2],pts[2][2],pts[3][2])
+  local span=hi-lo
+  if span<=.001 then return end
+  local rows=math.max(1,math.min(128,math.ceil(span)))
+  local step=span/rows
+  for i=1,rows do
+   local y=lo+(i-.5)*step;local hits={}
+   for edge=1,3 do
+    local a,b=pts[edge],pts[edge%3+1]
+    if (a[2]<=y and y<b[2]) or (b[2]<=y and y<a[2]) then table.insert(hits,a[1]+(b[1]-a[1])*(y-a[2])/(b[2]-a[2])) end
+   end
+   if #hits>=2 then
+    local obj=part(shape,shape.used+1,"Frame")
+    box(obj,math.min(hits[1],hits[2]),lo+(i-1)*step,math.abs(hits[1]-hits[2]),step+.1);fill(shape,obj,s)
+   end
+  end
+ end
+ function Shape:_render()
+  if self.destroyed then return end
+  local p=self.props;local s=style(p.style);local k=self.kind
+  self.root.ZIndex=math.floor(n(s.ZIndex,self.order,1,10000));self.root.Visible=s.Visible~=false
+  self.used=0
+  if k=="line" then line(self,1,n(p.x1,0),n(p.y1,0),n(p.x2,0),n(p.y2,0),s)
+  elseif k=="rect" or k=="rectFilled" then rect(self,n(p.x,0),n(p.y,0),n(p.w,0,0),n(p.h,0,0),s,k=="rectFilled",false)
+  elseif k=="circle" or k=="circleFilled" then
+   local r=n(p.r,0,0,5000);rect(self,n(p.x,0)-r,n(p.y,0)-r,r*2,r*2,s,k=="circleFilled",true)
+  elseif k=="polyline" or k=="triangle" or k=="triangleFilled" then
+   local points=type(p.points)=="table" and p.points or {}
+   local count=math.min(#points,256)
+   if k=="triangleFilled" and count>=3 then
+    local a,b=point(points[1]);local c,d=point(points[2]);local e,f=point(points[3]);triangleFill(self,{{a,b},{c,d},{e,f}},s)
+   else
+    for i=1,count-1 do local x1,y1=point(points[i]);local x2,y2=point(points[i+1]);line(self,i,x1,y1,x2,y2,s) end
+    if count>2 and (k=="triangle" or p.closed==true) then
+     local x1,y1=point(points[count]);local x2,y2=point(points[1]);line(self,count,x1,y1,x2,y2,s)
+    end
+   end
+  elseif k=="text" then
+   local obj=part(self,1,"TextLabel")
+   box(obj,n(p.x,0),n(p.y,0),n(s.Width,200,0),n(s.Height,24,0))
+   obj.BackgroundTransparency=1;obj.Text=tostring(p.text or "");obj.Font=s.Font or Enum.Font.BuilderSans
+   obj.TextSize=n(s.TextSize,14,1,100);obj.TextTransparency=opacity(s);obj.TextWrapped=s.Wrap==true
+   obj.TextXAlignment=s.Align or Enum.TextXAlignment.Left;obj.TextYAlignment=Enum.TextYAlignment.Center
+   color(self.draw.ui,obj,"TextColor3",s.Color or "text",self.draw.ui.palette.text)
+  elseif k=="image" or k=="icon" then
+   local obj=part(self,1,"ImageLabel")
+   box(obj,n(p.x,0),n(p.y,0),n(p.w,0,0),n(p.h,0,0))
+   local data=k=="icon" and self.draw.ui:ResolveIcon(p.name,p.pack) or nil
+   local asset=data and data.Image or p.asset
+   if type(asset)=="number" then asset="rbxassetid://"..string.format("%.0f",asset) end
+   obj.BackgroundTransparency=1;obj.Image=type(asset)=="string" and asset:match("^rbxassetid://%d+$") and asset or ""
+   obj.ImageRectSize=data and data.ImageRectSize or s.ImageRectSize or Vector2.new(0,0)
+   obj.ImageRectOffset=data and data.ImageRectOffset or s.ImageRectOffset or Vector2.new(0,0)
+   obj.ImageTransparency=opacity(s);obj.ScaleType=s.ScaleType or Enum.ScaleType.Fit
+   color(self.draw.ui,obj,"ImageColor3",s.Color,WHITE)
+  end
+  for i=self.used+1,#self.parts do if self.parts[i] then self.parts[i].Visible=false end end
+ end
+ function Shape:Set(values)
+  if self.destroyed then return false end
+  for k,v in pairs(values or {}) do
+   if k=="style" then local merged=copyDict(self.props.style);for sk,sv in pairs(v or {}) do merged[sk]=sv end;self.props.style=merged
+   else self.props[k]=v end
+  end
+  self:_render();return self
+ end
+ function Shape:SetVisible(value) return self:Set({style={Visible=value==true}}) end
+ function Shape:GetRoot() return self.root end
+ function Shape:_dispose()
+  if self.destroyed then return end
+  self.destroyed=true
+  if self.root.Parent then discard(self.draw.ui,self.root) end
+ end
+ function Shape:Destroy()
+  if self.destroyed then return end
+  assert(not self.draw.recording,"Remove shapes outside Begin/End")
+  self:_dispose()
+  local i=table.find(self.draw.shapes,self);if i then
+   table.remove(self.draw.shapes,i)
+   for j=i,#self.draw.shapes do local shape=self.draw.shapes[j];shape.order=j;if not shape.props.style.ZIndex then shape.root.ZIndex=j;for _,obj in ipairs(shape.parts) do obj.ZIndex=j end end end
+  end
+ end
+ function Draw:_emit(kind,props)
+  assert(not self.destroyed,"DrawList destroyed")
+  local i
+  if self.recording then self.cursor=self.cursor+1;i=self.cursor else i=#self.shapes+1 end
+  assert(i<=self.limit,"DrawList command limit")
+  local shape=self.shapes[i]
+  if shape and shape.kind~=kind then shape:_dispose();shape=nil end
+  if not shape then
+   local root=make("Frame",{Name="Draw_"..kind,Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false},self.canvas)
+   shape=setmetatable({draw=self,kind=kind,root=root,parts={},order=i},Shape)
+   self.shapes[i]=shape
+  end
+  shape.order=i;shape.props=props;shape.props.style=copyDict(style(props.style));shape:_render();return shape
+ end
+ function Draw:Begin()
+  assert(not self.destroyed and not self.recording,"DrawList already recording or destroyed")
+  self.recording=true;self.cursor=0;return self
+ end
+ function Draw:End()
+  assert(self.recording,"Begin must be called first")
+  for i=#self.shapes,self.cursor+1,-1 do self.shapes[i]:_dispose();self.shapes[i]=nil end
+  self.recording=false;return self
+ end
+ function Draw:Clear()
+  for _,shape in ipairs(self.shapes) do shape:_dispose() end
+  table.clear(self.shapes);self.recording=false;self.cursor=0;return self
+ end
+ function Draw:GetCount() return #self.shapes end
+ function Draw:SetVisible(value) self.canvas.Visible=value==true;return self end
+ function Draw:SetClip(value) self.canvas.ClipsDescendants=value~=false;return self end
+ function Draw:GetCanvas() return self.canvas end
+ function Draw:Line(x1,y1,x2,y2,s) return self:_emit("line",{x1=x1,y1=y1,x2=x2,y2=y2,style=s}) end
+ function Draw:Rect(x,y,w,h,s) return self:_emit("rect",{x=x,y=y,w=w,h=h,style=s}) end
+ function Draw:RectFilled(x,y,w,h,s) return self:_emit("rectFilled",{x=x,y=y,w=w,h=h,style=s}) end
+ function Draw:Circle(x,y,r,s) return self:_emit("circle",{x=x,y=y,r=r,style=s}) end
+ function Draw:CircleFilled(x,y,r,s) return self:_emit("circleFilled",{x=x,y=y,r=r,style=s}) end
+ function Draw:Triangle(a,b,c,s) return self:_emit("triangle",{points={a,b,c},style=s}) end
+ function Draw:TriangleFilled(a,b,c,s) return self:_emit("triangleFilled",{points={a,b,c},style=s}) end
+ function Draw:Polyline(points,s,closed) return self:_emit("polyline",{points=points,style=s,closed=closed}) end
+ function Draw:Text(x,y,text,s) return self:_emit("text",{x=x,y=y,text=text,style=s}) end
+ function Draw:Image(x,y,w,h,asset,s) return self:_emit("image",{x=x,y=y,w=w,h=h,asset=asset,style=s}) end
+ function Draw:Icon(x,y,w,h,name,s,pack) return self:_emit("icon",{x=x,y=y,w=w,h=h,name=name,style=s,pack=pack}) end
+ function Draw:_dispose(fromCanvas)
+  if self.destroyed then return end
+  self.destroyed=true;self:Clear()
+  if self.ui.drawLists then self.ui.drawLists[self]=nil end
+  if not fromCanvas and self.canvas.Parent then discard(self.ui,self.canvas) end
+  if not fromCanvas and self.row and self.row.Parent then discard(self.ui,self.row) end
+ end
+ function Draw:Destroy() self:_dispose(false) end
+ function DockUI:CreateDrawList(parent,options)
+  assert(not self.unloaded and parent and parent:IsA("GuiObject") and (parent==self.root or parent:IsDescendantOf(self.root)),"Invalid DrawList parent")
+  options=options or {}
+  local canvas=make("Frame",{Name="DrawList",Position=options.Position or offset(0,0),Size=options.Size or UDim2.fromScale(1,1),
+   BackgroundTransparency=1,ClipsDescendants=options.Clip~=false,Active=false,ZIndex=options.ZIndex or 4},parent)
+  local draw=setmetatable({ui=self,canvas=canvas,shapes={},limit=math.floor(n(options.Limit,512,1,2048)),cursor=0},Draw)
+  self.drawLists=self.drawLists or {};self.drawLists[draw]=true
+  canvas.Destroying:Connect(function() draw:_dispose(true) end)
+  return draw
+ end
+ function Panel:GetDrawList(options)
+  if self.defaultDraw and not self.defaultDraw.destroyed then return self.defaultDraw end
+  options=options or {}
+  local parent=self.nativeCanvas or self:_row(n(options.Height,200,1,2000))
+  self.defaultDraw=self.ui:CreateDrawList(parent,options)
+  if not self.nativeCanvas then self.defaultDraw.row=parent end
+  return self.defaultDraw
+ end
+ function DockUI.ComponentContext:DrawList(options,parent)
+  parent=parent or self.root
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"DrawList parent outside component")
+  local d=self.ui:CreateDrawList(parent,options)
+  self:OnCleanup(function() d:Destroy() end);return d
+ end
+ local cleanup=DockUI._cleanup
+ function DockUI:_cleanup()
+  if self.drawLists then
+   local all={};for d in pairs(self.drawLists) do table.insert(all,d) end
+   for _,d in ipairs(all) do d:Destroy() end
+  end
+  return cleanup(self)
+ end
+end
+
+-- v1.8.0: local events, scoped resources, animation and pointer interactions.
+do
+ DockUI.VERSION="1.8.0"
+ local Signal,Scope,Animation,Interaction={},{},{},{}
+ Signal.__index=Signal;Scope.__index=Scope;Animation.__index=Animation;Interaction.__index=Interaction
+ local function stableValues(map)
+  local out={};for _,v in pairs(map or {}) do table.insert(out,v) end;return out
+ end
+ function DockUI.CreateSignal()
+  return setmetatable({listeners={},Destroyed=false},Signal)
+ end
+ function Signal:Connect(callback)
+  assert(not self.Destroyed and type(callback)=="function","Invalid signal subscription")
+  local owner=self
+  local c={Connected=true,callback=callback}
+  function c:Disconnect()
+   if not self.Connected then return end
+   self.Connected=false
+   local i=table.find(owner.listeners,self);if i then table.remove(owner.listeners,i) end
+   self.callback=nil
+  end
+  table.insert(self.listeners,c);return c
+ end
+ function Signal:Once(callback)
+  local c;c=self:Connect(function(...) c:Disconnect();callback(...) end);return c
+ end
+ function Signal:Fire(...)
+  if self.Destroyed then return end
+  local snapshot={};for i,c in ipairs(self.listeners) do snapshot[i]=c end
+  for _,c in ipairs(snapshot) do if c.Connected then call(c.callback,...) end end
+ end
+ function Signal:Destroy()
+  if self.Destroyed then return end
+  self.Destroyed=true
+  for _,c in ipairs(self.listeners) do c.Connected=false;c.callback=nil end
+  table.clear(self.listeners)
+ end
+ function DockUI:_getEvent(name,create)
+  assert(type(name)=="string" and #name>0 and #name<=120,"Invalid event name")
+  self.events=self.events or {}
+  if create and not self.events[name] then self.events[name]=DockUI.CreateSignal() end
+  return self.events[name]
+ end
+ function DockUI:On(name,callback)
+  assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
+  return self:_getEvent(name,true):Connect(callback)
+ end
+ function DockUI:Once(name,callback)
+  assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
+  return self:_getEvent(name,true):Once(callback)
+ end
+ function DockUI:Emit(name,...)
+  if self.unloaded then return end
+  local event=self:_getEvent(name,false);if event then event:Fire(...) end
+ end
+ -- Scopes own only explicitly tracked resources.
+ function DockUI:CreateScope(owner)
+  assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
+  if owner then assert(owner==self.root or owner:IsDescendantOf(self.root),"Scope owner outside UI") end
+  local s=setmetatable({ui=self,items={},Destroyed=false},Scope)
+  self.scopes=self.scopes or {};self.scopes[s]=s
+  if owner then
+   s.ownerConnection=owner.Destroying:Connect(function() s:Destroy() end)
+  end
+  return s
+ end
+ function Scope:Add(cleanup)
+  assert(type(cleanup)=="function","Expected cleanup function")
+  if self.Destroyed then call(cleanup) else table.insert(self.items,cleanup) end
+  return cleanup
+ end
+ function Scope:Track(resource)
+  if not resource then return nil end
+  self:Add(function()
+   for _,method in ipairs({"Disconnect","Cancel","Destroy"}) do
+    local ok,fn=pcall(function() return resource[method] end)
+    if ok and type(fn)=="function" then fn(resource);return end
+   end
+  end)
+  return resource
+ end
+ function Scope:On(name,callback) return self:Track(self.ui:On(name,callback)) end
+ function Scope:Once(name,callback) return self:Track(self.ui:Once(name,callback)) end
+ function Scope:Connect(signal,callback) return self:Track(signal:Connect(callback)) end
+ function Scope:Destroy()
+  if self.Destroyed then return end
+  self.Destroyed=true
+  if self.ownerConnection then self.ownerConnection:Disconnect();self.ownerConnection=nil end
+  if self.ui.scopes then self.ui.scopes[self]=nil end
+  for i=#self.items,1,-1 do call(self.items[i]) end
+  table.clear(self.items)
+ end
+ function DockUI.ComponentContext:Scope()
+  local s=self.ui:CreateScope(self.root);self:OnCleanup(function() s:Destroy() end);return s
+ end
+ function DockUI.ComponentContext:On(name,callback)
+  local c=self.ui:On(name,callback);self:OnCleanup(function() c:Disconnect() end);return c
+ end
+ function DockUI.ComponentContext:Emit(name,...) self.ui:Emit(name,...) end
+
+ -- A single lazy heartbeat advances all animations. No per-animation scheduler.
+ local function mix(a,b,t) return a+(b-a)*t end
+ local function interpolate(a,b,t)
+  local ty=typeof(a)
+  if ty~=typeof(b) then error("Animation value types differ") end
+  if ty=="number" then return mix(a,b,t)
+  elseif ty=="Color3" then return Color3.new(mix(a.R,b.R,t),mix(a.G,b.G,t),mix(a.B,b.B,t))
+  elseif ty=="Vector2" then return Vector2.new(mix(a.X,b.X,t),mix(a.Y,b.Y,t))
+  elseif ty=="Vector3" then return Vector3.new(mix(a.X,b.X,t),mix(a.Y,b.Y,t),mix(a.Z,b.Z,t))
+  elseif ty=="UDim" then return UDim.new(mix(a.Scale,b.Scale,t),math.floor(mix(a.Offset,b.Offset,t)+.5))
+  elseif ty=="UDim2" then return UDim2.new(mix(a.X.Scale,b.X.Scale,t),math.floor(mix(a.X.Offset,b.X.Offset,t)+.5),mix(a.Y.Scale,b.Y.Scale,t),math.floor(mix(a.Y.Offset,b.Y.Offset,t)+.5)) end
+  error("Unsupported animation type: "..tostring(ty))
+ end
+ local EASE={
+  Linear=function(t) return t end,
+  InQuad=function(t) return t*t end,
+  OutQuad=function(t) return 1-(1-t)^2 end,
+  InOutQuad=function(t) return t<.5 and 2*t*t or 1-(-2*t+2)^2/2 end,
+  OutCubic=function(t) return 1-(1-t)^3 end,
+  InOutCubic=function(t) return t<.5 and 4*t^3 or 1-(-2*t+2)^3/2 end,
+  OutBack=function(t) local c=1.70158;return 1+(c+1)*(t-1)^3+c*(t-1)^2 end,
+ }
+ function Animation:GetState() return self.state end
+ function Animation:_stop(state)
+  if self.state~="running" then return false end
+  self.state=state;local ui=self.ui
+  if ui.animations then ui.animations[self]=nil end
+  if self.target and ui.animationOwners and ui.animationOwners[self.target]==self then ui.animationOwners[self.target]=nil end
+  if self.ownerConnection then self.ownerConnection:Disconnect();self.ownerConnection=nil end
+  self.Completed:Fire(state);self.Completed:Destroy()
+  call(self.onComplete,state)
+  ui:_stopAnimationClockIfIdle()
+  return true
+ end
+ function Animation:Cancel() return self:_stop("cancelled") end
+ function Animation:Finish()
+  if self.state~="running" then return false end
+  local ok,err=pcall(self.apply,1)
+  if not ok then warn("[DockUI animation] "..tostring(err));return self:_stop("failed") end
+  self:_stop("completed");return true
+ end
+ function Animation:Pause() if self.state=="running" then self.paused=true end;return self end
+ function Animation:Resume() self.paused=false;return self end
+ function DockUI:_stopAnimationClockIfIdle()
+  if self.animationClock and not next(self.animations or {}) then
+   self:_forgetConnection(self.animationClock);self.animationClock=nil
+  end
+ end
+ function DockUI:_stepAnimations(dt)
+  dt=math.max(0,finite(dt,0))
+  for _,a in ipairs(stableValues(self.animations)) do
+   if a.state=="running" and not a.paused then
+    a.elapsed=a.elapsed+dt
+    if a.elapsed>=a.delay then
+     local t=a.duration==0 and 1 or math.clamp((a.elapsed-a.delay)/a.duration,0,1)
+     if t>=1 then a:Finish()
+     else
+      local ok,err=pcall(a.apply,a.ease(t))
+      if not ok then warn("[DockUI animation] "..tostring(err));a:_stop("failed") end
+     end
+    end
+   end
+  end
+  self:_stopAnimationClockIfIdle()
+ end
+ function DockUI:_startAnimation(target,apply,options,owner)
+  assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
+  options=options or {}
+  self.animations=self.animations or {};self.animationOwners=self.animationOwners or {}
+  local previous=target and self.animationOwners[target] or nil
+  local a=setmetatable({ui=self,target=target,apply=apply,state="running",elapsed=0,
+   duration=bounded(options.Duration,.25,0,120),delay=bounded(options.Delay,0,0,120),
+   ease=EASE[options.Easing] or EASE.OutCubic,onComplete=options.OnComplete,Completed=DockUI.CreateSignal()},Animation)
+  self.animations[a]=a;if target then self.animationOwners[target]=a end
+  if owner then a.ownerConnection=owner.Destroying:Connect(function() a:Cancel() end) end
+  if previous then previous:Cancel() end
+  if a.state~="running" or self.unloaded or self.frameworkClosing then a:Cancel();return a end
+  if self.motionEnabled==false or (a.duration==0 and a.delay==0) then a:Finish();self:_stopAnimationClockIfIdle()
+  elseif not self.animationClock then self.animationClock=self:_connect(RunService.Heartbeat,function(dt) self:_stepAnimations(dt) end) end
+  return a
+ end
+ local function plan(before,goals)
+  local transitions={}
+  assert(type(goals)=="table" and next(goals)~=nil,"Expected animation goals")
+  for key,value in pairs(goals) do
+   local start=before(key);interpolate(start,value,0)
+   transitions[key]={start,value}
+  end
+  return transitions
+ end
+ function DockUI:Animate(target,goals,options)
+  assert(target and (target==self.root or target:IsDescendantOf(self.root)),"Animation target outside UI")
+  local transitions=plan(function(k) return target[k] end,goals)
+  return self:_startAnimation(target,function(t)
+   for k,v in pairs(transitions) do target[k]=t==1 and v[2] or interpolate(v[1],v[2],t) end
+  end,options,target)
+ end
+ function DockUI:AnimateValue(from,to,callback,options)
+  assert(type(callback)=="function","Expected value callback")
+  interpolate(from,to,0)
+  return self:_startAnimation(nil,function(t) callback(t==1 and to or interpolate(from,to,t),t) end,options)
+ end
+ function DockUI:AnimateShape(shape,goals,options)
+  assert(shape.draw and shape.draw.ui==self and not shape.destroyed,"Invalid shape")
+  local transitions=plan(function(k) return shape.props[k] end,goals)
+  return self:_startAnimation(shape,function(t)
+   if shape.destroyed then error("Shape destroyed") end
+   local values={};for k,v in pairs(transitions) do values[k]=t==1 and v[2] or interpolate(v[1],v[2],t) end
+   shape:Set(values)
+  end,options,shape.root)
+ end
+ function DockUI.ComponentContext:Animate(target,goals,options)
+  assert(target==self.root or target:IsDescendantOf(self.root),"Animation target outside component")
+  local a=self.ui:Animate(target,goals,options);self:OnCleanup(function() a:Cancel() end);return a
+ end
+ function Scope:Animate(target,goals,options) return self:Track(self.ui:Animate(target,goals,options)) end
+ local oldMotion=DockUI.SetAnimations
+ function DockUI:SetAnimations(value)
+  oldMotion(self,value)
+  if self.motionEnabled==false then
+   for _,a in ipairs(stableValues(self.animations)) do a:Finish() end;self:_stopAnimationClockIfIdle()
+  end
+  self:Emit("animations.changed",self.motionEnabled)
+ end
+
+ -- Pointer routing: one input router per UI, native hit ordering for GUI targets.
+ local function interactionEvent(binding,at,input,gesture)
+  local pos=at-binding.target.AbsolutePosition
+  return {Position=at,LocalPosition=pos,Input=input,Start=gesture and gesture.start or at,
+   Delta=gesture and at-gesture.start or Vector2.new(0,0),Target=binding.target,Shape=gesture and gesture.shape or nil}
+ end
+ local function activeTarget(binding)
+  local ui,obj=binding.ui,binding.target
+  if binding.Destroyed or not binding.Enabled or ui.unloaded or not obj.Parent or not (obj==ui.root or obj:IsDescendantOf(ui.root)) then return false end
+  while obj and obj~=ui.gui do
+   if obj:IsA("GuiObject") and obj.Visible==false then return false end
+   obj=obj.Parent
+  end
+  return true
+ end
+ function Interaction:SetEnabled(value)
+  self.Enabled=value==true
+  if not self.Enabled and self.ui.interactionGesture and self.ui.interactionGesture.binding==self then self.ui:_cancelInteraction("disabled") end
+  return self
+ end
+ function Interaction:Destroy()
+  if self.Destroyed then return end
+  self.Destroyed=true
+  if self.ui.interactionGesture and self.ui.interactionGesture.binding==self then self.ui:_cancelInteraction("destroyed") end
+  if self.ui.interactions then self.ui.interactions[self.target]=nil end
+  for _,c in ipairs(self.connections) do c:Disconnect() end;table.clear(self.connections)
+  if self.target.Parent then pcall(function() self.target.Active=self.originalActive end) end
+ end
+ function DockUI:_cancelInteraction(reason)
+  local g=self.interactionGesture;if not g then return end
+  self.interactionGesture=nil
+  local e=interactionEvent(g.binding,g.last,g.input,g);e.Reason=reason
+  if g.dragging then call(g.binding.callbacks.OnDragEnd,e,true) end
+  call(g.binding.callbacks.OnCancel,e)
+ end
+ function DockUI:_installInteractionRouter()
+  if self.interactionRouter then return end
+  self.interactionRouter=true
+  self:_connect(UIS.InputChanged,function(input)
+   local g=self.interactionGesture
+   if not g then return end
+   local mouse=g.input.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement
+   if not mouse and input~=g.input then return end
+   if not activeTarget(g.binding) then self:_cancelInteraction("hidden");return end
+   local at=pointer(input);g.last=at
+   local e=interactionEvent(g.binding,at,input,g);local cb=g.binding.callbacks
+   if not g.dragging and e.Delta.Magnitude>=g.binding.threshold then g.dragging=true;call(cb.OnDragStart,e) end
+   if self.interactionGesture~=g then return end
+   call(cb.OnMove,e)
+   if self.interactionGesture==g and g.dragging then call(cb.OnDrag,e) end
+  end)
+  self:_connect(UIS.InputEnded,function(input)
+   local g=self.interactionGesture;if not g then return end
+   if input~=g.input and not (g.input.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseButton1) then return end
+   if not activeTarget(g.binding) then self:_cancelInteraction("hidden");return end
+   self.interactionGesture=nil
+   local at=pointer(input);local e=interactionEvent(g.binding,at,input,g);local cb=g.binding.callbacks
+   local s=g.binding.target.AbsoluteSize;local pos=e.LocalPosition
+   if g.dragging then call(cb.OnDragEnd,e,false) end
+   call(cb.OnUp,e)
+   if not g.dragging and activeTarget(g.binding) and e.Delta.Magnitude<g.binding.threshold and pos.X>=0 and pos.Y>=0 and pos.X<=s.X and pos.Y<=s.Y then
+    if not g.binding.draw or g.binding.draw:HitTest(pos)==g.shape then call(cb.OnClick,e) end
+   end
+  end)
+  self:_connect(UIS.WindowFocusReleased,function() self:_cancelInteraction("focus-lost") end)
+ end
+ function DockUI:BindInteraction(target,callbacks,options)
+  assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing and target and target:IsA("GuiObject") and (target==self.root or target:IsDescendantOf(self.root)),"Invalid interaction target")
+  assert(type(callbacks)=="table","Expected interaction callbacks")
+  self.interactions=self.interactions or {}
+  assert(not self.interactions[target],"Target already bound")
+  options=options or {}
+  local b=setmetatable({ui=self,target=target,callbacks=copyDict(callbacks),threshold=bounded(options.DragThreshold,5,1,100),
+   Enabled=true,Destroyed=false,connections={},originalActive=target.Active},Interaction)
+  self.interactions[target]=b;target.Active=true;self:_installInteractionRouter()
+  local function bind(signal,fn) table.insert(b.connections,signal:Connect(fn)) end
+  bind(target.InputBegan,function(input)
+   if not activeTarget(b) then return end
+   if not starts(input) and input.UserInputType~=Enum.UserInputType.MouseButton2 then return end
+   local at=pointer(input)
+   if input.UserInputType==Enum.UserInputType.MouseButton2 then
+    local e=interactionEvent(b,at,input);e.Shape=b.draw and b.draw:HitTest(e.LocalPosition) or nil;call(b.callbacks.OnRightClick,e);return
+   end
+   if not starts(input) or self.gesture or self.interactionGesture then return end
+   local shape=b.draw and b.draw:HitTest(at-target.AbsolutePosition) or nil
+   if b.draw and b.shapesOnly and not shape then return end
+   local g={binding=b,input=input,start=at,last=at,shape=shape,dragging=false}
+   self.interactionGesture=g;call(b.callbacks.OnDown,interactionEvent(b,at,input,g))
+  end)
+  bind(target.MouseEnter,function(x,y) if activeTarget(b) then call(b.callbacks.OnEnter,interactionEvent(b,Vector2.new(finite(x,0),finite(y,0)))) end end)
+  bind(target.MouseLeave,function(x,y) if b.Enabled then call(b.callbacks.OnLeave,interactionEvent(b,Vector2.new(finite(x,0),finite(y,0)))) end end)
+  bind(target.Destroying,function() b:Destroy() end)
+  return b
+ end
+ function DockUI.ComponentContext:Interact(target,callbacks,options)
+  assert(target==self.root or target:IsDescendantOf(self.root),"Interaction target outside component")
+  local b=self.ui:BindInteraction(target,callbacks,options);self:OnCleanup(function() b:Destroy() end);return b
+ end
+ function Scope:Interact(target,callbacks,options) return self:Track(self.ui:BindInteraction(target,callbacks,options)) end
+ local oldBegin=DockUI._begin
+ function DockUI:_begin(input,onMove,onEnd)
+  if self.interactionGesture then return false end
+  return oldBegin(self,input,onMove,onEnd)
+ end
+ -- Local DrawList geometry hit tests, independent of the full-size primitive frames.
+ local function distance(x,y,ax,ay,bx,by)
+  local dx,dy=bx-ax,by-ay;local length=dx*dx+dy*dy
+  local t=length>0 and math.clamp(((x-ax)*dx+(y-ay)*dy)/length,0,1) or 0
+  return math.sqrt((x-ax-dx*t)^2+(y-ay-dy*t)^2)
+ end
+ local function xy(p)
+  local ok,x,y=pcall(function() return p.X or p.x or p[1],p.Y or p.y or p[2] end)
+  return ok and finite(x,0) or 0,ok and finite(y,0) or 0
+ end
+ function DockUI.DrawShape:HitTest(position,tolerance)
+  if self.destroyed or not self.root.Visible then return false end
+  local p=self.props;local s=p.style or {};local x,y=xy(position)
+  local tol=bounded(tolerance,4,0,100)+bounded(s.Thickness,1,0,100)/2
+  local k=self.kind
+  if s.Opacity==0 or s.HitTest==false then return false end
+  if k=="line" then return distance(x,y,finite(p.x1,0),finite(p.y1,0),finite(p.x2,0),finite(p.y2,0))<=tol end
+  if k=="circle" or k=="circleFilled" then
+   local r=math.max(0,finite(p.r,0));local d=math.sqrt((x-finite(p.x,0))^2+(y-finite(p.y,0))^2)
+   return k=="circleFilled" and d<=r or k=="circle" and math.abs(d-r)<=tol
+  end
+  if k=="triangle" or k=="triangleFilled" or k=="polyline" then
+   local points=p.points or {};local count=math.min(#points,256)
+   if k=="triangleFilled" and count>=3 then
+    local ax,ay=xy(points[1]);local bx,by=xy(points[2]);local cx,cy=xy(points[3])
+    local function cross(px,py,qx,qy) return (x-px)*(qy-py)-(y-py)*(qx-px) end
+    local v1,v2,v3=cross(ax,ay,bx,by),cross(bx,by,cx,cy),cross(cx,cy,ax,ay)
+    local area=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax)
+    return math.abs(area)>.0001 and ((v1>=0 and v2>=0 and v3>=0) or (v1<=0 and v2<=0 and v3<=0))
+   end
+   for i=1,count-1 do local ax,ay=xy(points[i]);local bx,by=xy(points[i+1]);if distance(x,y,ax,ay,bx,by)<=tol then return true end end
+   if count>2 and (p.closed or k=="triangle") then local ax,ay=xy(points[count]);local bx,by=xy(points[1]);return distance(x,y,ax,ay,bx,by)<=tol end
+   return false
+  end
+  local px,py=finite(p.x,0),finite(p.y,0)
+  local w,h=math.max(0,finite(p.w,finite(s.Width,200))),math.max(0,finite(p.h,finite(s.Height,24)))
+  if k=="rect" then
+   return (x>=px-tol and x<=px+w+tol and y>=py-tol and y<=py+h+tol) and (math.min(math.abs(x-px),math.abs(x-px-w),math.abs(y-py),math.abs(y-py-h))<=tol)
+  end
+  return x>=px and x<=px+w and y>=py and y<=py+h
+ end
+ function DockUI.DrawList:HitTest(pos,tolerance)
+  if self.destroyed or not self.canvas.Visible then return nil end
+  local x,y=xy(pos);local size=self.canvas.AbsoluteSize
+  if self.canvas.ClipsDescendants and (x<0 or y<0 or x>size.X or y>size.Y) then return nil end
+  local best,bestZ
+  for _,shape in ipairs(self.shapes) do
+   local z=shape.root.ZIndex
+   if (not bestZ or z>=bestZ) and shape:HitTest(pos,tolerance) then best=shape;bestZ=z end
+  end
+  return best
+ end
+ function DockUI.DrawList:Interact(callbacks,options)
+  local binding=self.ui:BindInteraction(self.canvas,callbacks,options)
+  binding.draw=self;binding.shapesOnly=not options or options.ShapesOnly~=false
+  return binding
+ end
+ -- Public mutation notifications. Keep existing return values and behavior.
+ local function changed(class,method,event,owner,read)
+  local prior=class[method]
+  class[method]=function(obj,...)
+   local before=read(obj);local result=table.pack(prior(obj,...));local after=read(obj)
+   if before~=after then owner(obj):Emit(event,obj,after,before) end
+   return table.unpack(result,1,result.n)
+  end
+ end
+ changed(DockUI,"SetTheme","theme.changed",function(ui) return ui end,function(ui) return ui.theme end)
+ changed(DockUI,"SetVisible","window.visibility",function(ui) return ui end,function(ui) return ui.visible end)
+ changed(DockUI,"SetLocked","window.locked",function(ui) return ui end,function(ui) return ui.locked end)
+ changed(DockUI,"SelectTab","tab.selected",function(ui) return ui end,function(ui) return ui.current end)
+ local function placementKey(p)
+  local mode,details=p:GetPlacement()
+  return mode..":"..tostring(type(details)=="table" and (details.edge or "") or details)
+ end
+ for _,method in ipairs({"Detach","DockOutside","DockScreen","Float","Dock","ReturnToWindow","Split"}) do
+  local prior=Panel[method]
+  Panel[method]=function(p,...)
+   local depth=p.placementEventDepth or 0;local before=placementKey(p)
+   p.placementEventDepth=depth+1
+   local result=table.pack(pcall(prior,p,...));p.placementEventDepth=depth
+   if not result[1] then error(result[2],2) end
+   local after=placementKey(p)
+   if depth==0 and before~=after and not p.ui.gesture then p.ui:Emit("panel.placement",p,after,before) end
+   return table.unpack(result,2,result.n)
+  end
+ end
+ changed(Panel,"SetCollapsed","panel.collapsed",function(p) return p.ui end,function(p) return p.collapsed end)
+ local beforeAppearance=DockUI._applyAppearance
+ function DockUI:_applyAppearance()
+  beforeAppearance(self);self:Emit("appearance.changed",self:GetAppearance())
+ end
+ local oldRestore=DockUI.ApplyLayout
+ function DockUI:ApplyLayout(data)
+  local ok,err=oldRestore(self,data)
+  if ok then self:Emit("layout.restored") end
+  return ok,err
+ end
+ local hide=DockUI.SetVisible
+ function DockUI:SetVisible(value)
+  local result=hide(self,value)
+  if self.interactionGesture and not activeTarget(self.interactionGesture.binding) then self:_cancelInteraction("hidden") end
+  return result
+ end
+ local cleanup=DockUI._cleanup
+ function DockUI:_cleanup()
+  if self.unloaded or self.frameworkClosing then return end
+  self.frameworkClosing=true
+  self:Emit("ui.unloading")
+  self:_cancelInteraction("unload")
+  for _,b in ipairs(stableValues(self.interactions)) do b:Destroy() end
+  for _,a in ipairs(stableValues(self.animations)) do a:Cancel() end
+  self:_stopAnimationClockIfIdle()
+  for _,s in ipairs(stableValues(self.scopes)) do s:Destroy() end
+  for _,h in ipairs(stableValues(self.componentHandles)) do h:Destroy() end
+  for _,event in pairs(self.events or {}) do event:Destroy() end
+  if self.events then table.clear(self.events) end
+  return cleanup(self)
+ end
+end
+
+-- v1.9.0: explicitly registered, trusted local extension SDK.
+do
+ DockUI.VERSION="1.9.0"
+ local ExtensionContext={};ExtensionContext.__index=ExtensionContext
+ local function extId(v) return validIdentifier(v) end
+ local function scopedName(ctx,name,separator,maxLength)
+  assert(extId(name),"Invalid extension resource name")
+  local result=ctx.id..separator..name
+  assert(#result<=maxLength,"Extension resource name too long")
+  return result
+ end
+ local function check(ctx)
+  assert(not ctx.scope.Destroyed and not ctx.closed,"Extension context closed")
+ end
+ function ExtensionContext:GetUI() return self.ui end
+ function ExtensionContext:GetId() return self.id end
+ function ExtensionContext:OnCleanup(callback) check(self);return self.scope:Add(callback) end
+ function ExtensionContext:Track(resource) check(self);return self.scope:Track(resource) end
+ function ExtensionContext:On(name,callback) check(self);return self.scope:On(name,callback) end
+ function ExtensionContext:Once(name,callback) check(self);return self.scope:Once(name,callback) end
+ function ExtensionContext:Connect(signal,callback) check(self);return self.scope:Connect(signal,callback) end
+ function ExtensionContext:Emit(name,...) check(self);self.ui:Emit(name,...) end
+ function ExtensionContext:RegisterComponent(name,builder)
+  check(self);local ui=self.ui;local id=scopedName(self,name,"/",80)
+  assert(not table.find(ui:GetComponents(),id),"Component already registered: "..id)
+  local ok,err=ui:RegisterComponent(id,builder);assert(ok,err)
+  self.scope:Add(function() if ui.componentRegistry and ui.componentRegistry[id]==builder then ui:UnregisterComponent(id) end end)
+  return id
+ end
+ function ExtensionContext:RegisterCommand(name,title,callback,keywords)
+  check(self);local ui=self.ui;local id=scopedName(self,name,"_",32)
+  assert(not (ui.commands and ui.commands[id]),"Command already registered: "..id)
+  ui:RegisterCommand(id,title,callback,keywords);local entry=ui.commands[id]
+  self.scope:Add(function() if ui.commands and ui.commands[id]==entry then ui:RemoveCommand(id) end end)
+  return id
+ end
+ function ExtensionContext:RegisterTheme(name,tokens)
+  check(self);local ui=self.ui;local id=scopedName(self,name,"/",64)
+  assert(not table.find(ui:GetThemes(),id),"Theme already registered: "..id)
+  local ok,err=ui:RegisterTheme(id,tokens);assert(ok,err)
+  local entry=ui.customThemes[id]
+  self.scope:Add(function()
+   if ui.customThemes and ui.customThemes[id]==entry then
+    if ui.theme==id and not ui.unloaded then ui:SetTheme("Graphite") end
+    ui.customThemes[id]=nil
+   end
+  end)
+  return id
+ end
+ function ExtensionContext:RegisterAppearance(name,values)
+  check(self);local ui=self.ui;local id=scopedName(self,name,"/",48)
+  assert(not table.find(ui:GetAppearances(),id),"Appearance already registered: "..id)
+  local ok,err=ui:RegisterAppearance(id,values);assert(ok,err)
+  local entry=ui.customAppearances[id]
+  self.scope:Add(function()
+   if ui.customAppearances and ui.customAppearances[id]==entry then
+    if ui.appearanceName==id and not ui.unloaded then ui:SetAppearance("Square") end
+    ui.customAppearances[id]=nil
+   end
+  end)
+  return id
+ end
+ function ExtensionContext:RegisterIconPack(name,icons)
+  check(self);local ui=self.ui;local id=string.lower(scopedName(self,name,"_",48))
+  assert(not table.find(ui:GetIconPacks(),id),"Icon pack already registered: "..id)
+  local ok,err=ui:RegisterIconPack(id,icons);assert(ok,err)
+  local entry=ui.iconPacks[id]
+  self.scope:Add(function()
+   if ui.iconPacks and ui.iconPacks[id]==entry then
+    ui.iconPacks[id]=nil
+    if not ui.unloaded then if ui.iconPack==id then ui:SetIconPack("lucide") else ui:_refreshIcons() end end
+   end
+  end)
+  return id
+ end
+ function ExtensionContext:CreateTab(name,options)
+  check(self)
+  assert(type(name)=="string" and #name>0 and #name<=60,"Invalid extension tab name")
+  local ui=self.ui;local actual=self.id.." / "..name
+  assert(not ui:GetTab(actual),"Extension tab already exists")
+  local tab=ui:Tab(actual,options)
+  self.scope:Add(function() if not tab.destroyed and not ui.unloaded then tab:Destroy() end end)
+  return tab
+ end
+ function ExtensionContext:CreateDock(tab,title,options)
+  check(self);local ui=self.ui;options=copyDict(options)
+  if type(tab)=="string" then tab=ui:GetTab(tab) end
+  tab=tab or ui.home
+  assert(tab.ui==ui and not tab.destroyed,"Invalid extension dock tab")
+  options.id=scopedName(self,options.id or ("dock"..tostring(self.serial+1)),"_",96);self.serial=self.serial+1
+  local p=tab:Dock(title,options)
+  self.scope:Add(function() if not p.destroyed and not ui.unloaded then p:Destroy() end end)
+  return p
+ end
+ function ExtensionContext:CreateWindow(options)
+  check(self);options=copyDict(options);self.serial=self.serial+1
+  options.Id=scopedName(self,options.Id or ("window"..self.serial),"_",96)
+  local p=self.ui:CreateWindow(options)
+  self.scope:Add(function() if not p.destroyed and not self.ui.unloaded then p:Destroy() end end)
+  return p
+ end
+ function ExtensionContext:MountComponent(name,parent,props,options)
+  check(self);local h,err=self.ui:MountComponent(name,parent,props,options)
+  if h then self:Track(h) end
+  return h,err
+ end
+ function ExtensionContext:Animate(target,goals,options) check(self);return self.scope:Animate(target,goals,options) end
+ function ExtensionContext:Interact(target,callbacks,options) check(self);return self.scope:Interact(target,callbacks,options) end
+ function ExtensionContext:CreateLayout(parent,options) check(self);return self:Track(self.ui:CreateLayout(parent,options)) end
+ function ExtensionContext:CreateDrawList(parent,options) check(self);return self:Track(self.ui:CreateDrawList(parent,options)) end
+ local function normalizeExtension(spec)
+  if type(spec)~="table" or not extId(spec.Id) or type(spec.Init)~="function" then return nil,"Expected Id and Init function" end
+  if spec.Shutdown~=nil and type(spec.Shutdown)~="function" then return nil,"Invalid shutdown callback" end
+  if spec.Requires~=nil and type(spec.Requires)~="table" then return nil,"Requires must be an array" end
+  local requires,seen={},{}
+  local raw=spec.Requires or {}
+  local count=0;for key in pairs(raw) do count=count+1;if type(key)~="number" or key%1~=0 or key<1 or key>#raw then return nil,"Requires must be a dense array" end end
+  if count~=#raw then return nil,"Requires must be a dense array" end
+  for _,dep in ipairs(raw) do
+   if not extId(dep) or seen[dep] or #requires>=32 then return nil,"Invalid extension dependency" end
+   seen[dep]=true;table.insert(requires,dep)
+  end
+  return {Id=spec.Id,Name=shortString(spec.Name,80) or spec.Id,Version=shortString(spec.Version,40) or "0.0.0",
+   Description=shortString(spec.Description,500) or "",Requires=requires,Init=spec.Init,Shutdown=spec.Shutdown}
+ end
+ function DockUI:RegisterExtension(spec)
+  if self.unloaded or self.frameworkClosing or self.releaseClosing or self.extensionBusy then return false,"Extension registry unavailable" end
+  local descriptor,err=normalizeExtension(spec)
+  if not descriptor then return false,err end
+  self.extensions=self.extensions or {};self.extensionOrder=self.extensionOrder or {}
+  if self.extensions[descriptor.Id] then return false,"Extension already registered" end
+  local count=0;for _ in pairs(self.extensions) do count=count+1 end
+  if count>=64 then return false,"Extension limit reached" end
+  self.extensions[descriptor.Id]={spec=descriptor,state="registered"}
+  return true,descriptor.Id
+ end
+ function DockUI:LoadExtension(module,enable)
+  -- Never accept asset IDs, paths, URLs or source strings.
+  if type(module)~="table" then
+   if typeof(module)~="Instance" or not module:IsA("ModuleScript") then return false,"Expected a trusted local ModuleScript or descriptor" end
+   local ok,value=pcall(require,module)
+   if not ok then return false,tostring(value) end
+   module=value
+  end
+  local ok,id=self:RegisterExtension(module)
+  if not ok then return false,id end
+  if enable~=false then
+   local enabled,err=self:EnableExtension(id)
+   if not enabled then return false,err end
+  end
+  return true,id
+ end
+ function DockUI:GetExtensions()
+  local result={}
+  for id,entry in pairs(self.extensions or {}) do
+   local spec=entry.spec;local requires={};for i,v in ipairs(spec.Requires) do requires[i]=v end
+   table.insert(result,{Id=id,Name=spec.Name,Version=spec.Version,Description=spec.Description,Requires=requires,State=entry.state,Error=entry.error})
+  end
+  table.sort(result,function(a,b) return a.Id<b.Id end);return result
+ end
+ function DockUI:IsExtensionEnabled(id)
+  local entry=self.extensions and self.extensions[id]
+  return entry~=nil and entry.state=="enabled"
+ end
+ function DockUI:_disableExtension(id,notify)
+  local entry=self.extensions and self.extensions[id]
+  if not entry or entry.state~="enabled" then return end
+  entry.state="disabling"
+  local ctx=entry.context
+  if entry.spec.Shutdown then
+   local ok,err=pcall(entry.spec.Shutdown,ctx)
+   if not ok then entry.error=tostring(err);warn("[DockUI extension] "..entry.error) end
+  end
+  if ctx then ctx.closed=true;ctx.scope:Destroy() end
+  entry.context=nil;entry.state="registered"
+  local at=table.find(self.extensionOrder,id);if at then table.remove(self.extensionOrder,at) end
+  if notify then self:Emit("extension.disabled",id) end
+ end
+ function DockUI:EnableExtension(id)
+  if self.unloaded or self.frameworkClosing or self.releaseClosing or self.extensionBusy then return false,"Extension registry busy or unloaded" end
+  if not self.extensions or not self.extensions[id] then return false,"Unknown extension: "..tostring(id) end
+  if self:IsExtensionEnabled(id) then return true end
+  self.extensionBusy=true
+  local visiting,activated={},{}
+  local function activate(name)
+   local entry=self.extensions[name]
+   if not entry then error("Missing dependency: "..name,0) end
+   if entry.state=="enabled" then return end
+   if visiting[name] then error("Extension dependency cycle at "..name,0) end
+   visiting[name]=true
+   for _,dep in ipairs(entry.spec.Requires) do activate(dep) end
+   visiting[name]=nil
+   entry.state="enabling";entry.error=nil
+   local ctx=setmetatable({ui=self,id=name,scope=self:CreateScope(),serial=0,closed=false},ExtensionContext)
+   entry.context=ctx
+   local ok,result,reason=pcall(entry.spec.Init,ctx)
+   if ok and result==false then ok=false;result=reason or "Initialization rejected" end
+   if self.unloaded or self.frameworkClosing or self.releaseClosing then ok=false;result="UI closed during extension initialization" end
+   if not ok then
+    ctx.closed=true;ctx.scope:Destroy();entry.context=nil;entry.state="registered";entry.error=tostring(result)
+    error("Extension "..name..": "..entry.error,0)
+   end
+   if type(result)=="function" then ctx:OnCleanup(result) end
+   entry.state="enabled";table.insert(self.extensionOrder,name);table.insert(activated,name)
+  end
+  local ok,err=pcall(activate,id)
+  if not ok then
+   for i=#activated,1,-1 do self:_disableExtension(activated[i],false) end
+   if self.extensions and self.extensions[id] then self.extensions[id].error=tostring(err) end
+  else
+   for _,name in ipairs(activated) do self:Emit("extension.enabled",name) end
+  end
+  self.extensionBusy=false
+  return ok,not ok and tostring(err) or nil
+ end
+ function DockUI:DisableExtension(id,cascade)
+  if self.extensionBusy or self.unloaded or self.frameworkClosing then return false,"Extension registry busy or unloaded" end
+  if not self:IsExtensionEnabled(id) then return false,"Extension not enabled" end
+  local remove={[id]=true};local changed=true
+  while changed do
+   changed=false
+   for name,entry in pairs(self.extensions) do
+    if entry.state=="enabled" and not remove[name] then
+     for _,dep in ipairs(entry.spec.Requires) do
+      if remove[dep] then
+       if not cascade then return false,"Required by "..name end
+       remove[name]=true;changed=true;break
+      end
+     end
+    end
+   end
+  end
+  self.extensionBusy=true
+  local ordered={};for _,name in ipairs(self.extensionOrder) do table.insert(ordered,name) end
+  for i=#ordered,1,-1 do if remove[ordered[i]] then self:_disableExtension(ordered[i],true) end end
+  self.extensionBusy=false;return true
+ end
+ function DockUI:UnregisterExtension(id)
+  if self.extensionBusy or self.frameworkClosing or self.unloaded then return false,"Registry unavailable" end
+  local entry=self.extensions and self.extensions[id]
+  if not entry then return false,"Unknown extension" end
+  if entry.state~="registered" then return false,"Disable extension first" end
+  for name,other in pairs(self.extensions) do if name~=id and table.find(other.spec.Requires,id) then return false,"Required by "..name end end
+  self.extensions[id]=nil;return true
+ end
+ local priorNew=DockUI.new
+ function DockUI.new(options)
+  local ui=priorNew(options)
+  for _,spec in ipairs(options and options.extensions or {}) do
+   local ok,err=ui:RegisterExtension(spec);if not ok then ui:Unload();error(err,2) end
+  end
+  for _,id in ipairs(options and options.enabledExtensions or {}) do
+   local ok,err=ui:EnableExtension(id);if not ok then ui:Unload();error(err,2) end
+  end
+  return ui
+ end
+ local cleanup=DockUI._cleanup
+ function DockUI:_cleanup()
+  if self.unloaded or self.frameworkClosing then return end
+  -- Extensions shut down in reverse topological order before the framework bus/scopes.
+  self.extensionBusy=true
+  if self.extensionOrder then
+   for i=#self.extensionOrder,1,-1 do self:_disableExtension(self.extensionOrder[i],true) end
+  end
+  return cleanup(self)
+ end
+end
+
+-- v2.0.0: stable framework surface, diagnostics and coordinated shutdown.
+do
+ DockUI.VERSION="2.0.0"
+ DockUI.API_VERSION=2
+ local FEATURES={
+  docking=true,externalDocking=true,appearance=true,icons=true,customWindows=true,
+  nativeComponents=true,componentSDK=true,layoutEngine=true,drawList=true,
+  eventBus=true,animationEngine=true,pointerInteractions=true,localExtensions=true,
+  manualLayoutExchange=true,layoutHistory=true,windowManager=true,
+  serverTransport=false,persistentStorage=false,remoteExtensionLoading=false,
+ }
+ function DockUI:GetCapabilities() return copyDict(FEATURES) end
+ function DockUI:Supports(feature) return FEATURES[feature]==true end
+ function DockUI:GetFrameworkInfo()
+  return {Name="DockUI Framework",Version=DockUI.VERSION,APIVersion=DockUI.API_VERSION,
+   LayoutVersion=DockUI.LAYOUT_VERSION,WorkspaceVersion=DockUI.WORKSPACE_VERSION,
+   Runtime="Roblox client / retained native GUI",Capabilities=copyDict(FEATURES)}
+ end
+ local function count(map) local n=0;for _ in pairs(map or {}) do n=n+1 end;return n end
+ local getDiagnostics=DockUI.GetDiagnostics
+ function DockUI:GetDiagnostics()
+  local d=getDiagnostics(self)
+  d.version=DockUI.VERSION;d.unloaded=self.unloaded==true
+  d.components=count(self.componentHandles);d.layouts=count(self.layouts)
+  d.drawLists=count(self.drawLists);d.drawCommands=0;d.drawParts=0
+  for draw in pairs(self.drawLists or {}) do
+   d.drawCommands=d.drawCommands+#draw.shapes
+   for _,shape in ipairs(draw.shapes) do d.drawParts=d.drawParts+#shape.parts end
+  end
+  d.scopes=count(self.scopes);d.animations=count(self.animations);d.interactions=count(self.interactions)
+  d.events=count(self.events);d.eventSubscribers=0
+  for _,signal in pairs(self.events or {}) do d.eventSubscribers=d.eventSubscribers+#signal.listeners end
+  d.extensions=count(self.extensions);d.enabledExtensions=#(self.extensionOrder or {})
+  d.detachedDocks=#self:GetDetachedDocks()
+  return d
+ end
+ local validate=DockUI.ValidateInvariants
+ function DockUI:ValidateInvariants()
+  local ok,issues=validate(self)
+  local function issue(reason) table.insert(issues,reason) end
+  for target,a in pairs(self.animationOwners or {}) do
+   if a.state~="running" or a.target~=target or not (self.animations and self.animations[a]) then issue("Animation owner mismatch") end
+  end
+  for a in pairs(self.animations or {}) do
+   if a.state~="running" or (a.target and self.animationOwners[a.target]~=a) then issue("Animation registry mismatch") end
+  end
+  for obj,b in pairs(self.interactions or {}) do if b.Destroyed or b.target~=obj then issue("Interaction registry mismatch") end end
+  for parent,l in pairs(self.layouts or {}) do
+   if l.destroyed or l.parent~=parent then issue("Layout registry mismatch") end
+   for _,item in ipairs(l.items) do if l.byObject[item.object]~=item or self.layoutItems[item.object]~=l then issue("Layout item ownership mismatch") end end
+  end
+  for h in pairs(self.componentHandles or {}) do if h.destroyed or not h.host.Parent then issue("Component registry mismatch") end end
+  for d in pairs(self.drawLists or {}) do if d.destroyed or not d.canvas.Parent then issue("DrawList registry mismatch") end end
+  local enabled={}
+  for _,id in ipairs(self.extensionOrder or {}) do
+   local entry=self.extensions and self.extensions[id]
+   if enabled[id] or not entry or entry.state~="enabled" or not entry.context or entry.context.scope.Destroyed then issue("Extension order mismatch: "..id)
+   else
+    for _,dep in ipairs(entry.spec.Requires) do if not enabled[dep] then issue("Extension dependency order mismatch: "..id) end end
+   end
+   enabled[id]=true
+  end
+  for id,entry in pairs(self.extensions or {}) do if entry.state=="enabled" and not enabled[id] then issue("Untracked enabled extension: "..id) end end
+  return ok and #issues==0,issues
+ end
+ -- Keep API compatibility while making Unload idempotent and safe from extension callbacks.
+ local priorUnload=DockUI.Unload
+ function DockUI:Unload()
+  if self.unloaded or self.releaseClosing or self.frameworkClosing then return false end
+  if self.extensionBusy then self.unloadRequested=true;return false end
+  priorUnload(self);return true
+ end
+ local function drain(ui)
+  if ui.unloadRequested and not ui.extensionBusy and not ui.unloaded then
+   ui.unloadRequested=false;ui:Unload()
+  end
+ end
+ local enable=DockUI.EnableExtension
+ function DockUI:EnableExtension(id)
+  local ok,err=enable(self,id);drain(self)
+  if self.unloaded then return false,"UI unloaded during extension operation" end
+  return ok,err
+ end
+ local disable=DockUI.DisableExtension
+ function DockUI:DisableExtension(id,cascade)
+  local ok,err=disable(self,id,cascade);drain(self);return ok,err
+ end
+ local priorNew=DockUI.new
+ function DockUI.new(options)
+  options=options or {};assert(type(options)=="table","Expected UI options")
+  assert(options.extensions==nil or type(options.extensions)=="table","Expected extension descriptors array")
+  assert(options.enabledExtensions==nil or type(options.enabledExtensions)=="table","Expected extension IDs array")
+  local ui=priorNew(options)
+  ui:Emit("ui.ready",ui)
+  return ui
+ end
+ -- Preserve references to destroyed native roots for diagnostics, release dynamic registries.
+ local cleanup=DockUI._cleanup
+ function DockUI:_cleanup()
+  if self.unloaded or self.releaseClosing or self.frameworkClosing then return end
+  self.releaseClosing=true
+  cleanup(self)
+  for _,tab in ipairs(self.tabs or {}) do
+   for _,p in ipairs(tab.panels or {}) do
+    p.destroyed=true
+    if p.customDragConnection then p.customDragConnection:Disconnect();p.customDragConnection=nil end
+   end
+   tab.destroyed=true
+   for _,key in ipairs({"panels","byId","views","rects","railButtons"}) do if tab[key] then table.clear(tab[key]) end end
+   tab.tree=nil
+  end
+  for _,key in ipairs({"tabs","byTab","bindings","stats","componentRegistry","componentHandles","layoutItems","layouts","drawLists","scopes","events","interactions","animations","animationOwners","extensions","extensionOrder","customThemes","customAppearances","iconPacks","baseText"}) do
+   if self[key] then table.clear(self[key]) end
+  end
+  self.current=nil;self.listening=nil;self.gesture=nil;self.interactionGesture=nil
+  self.extensionBusy=false;self.unloadRequested=false
+ end
 end
 return DockUI
