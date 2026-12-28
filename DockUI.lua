@@ -198,18 +198,16 @@ function DockUI.new(options)
 	toastList.VerticalAlignment=Enum.VerticalAlignment.Bottom
 
 	self.titleBar.InputBegan:Connect(function(input)
-		if self.locked then return end
+		if self.locked or self.maximized or not starts(input) then return end
 		local start=self.main.Position
-		self.maximized=nil
 		self:_begin(input,function(_,delta)
 			if self.locked then return end
 			self:_moveWindow(start.X.Offset+delta.X,start.Y.Offset+delta.Y)
 		end)
 	end)
 	self.resizeGrip.InputBegan:Connect(function(input)
-		if self.locked then return end
+		if self.locked or self.maximized or not starts(input) then return end
 		local w,h=self.main.AbsoluteSize.X,self.main.AbsoluteSize.Y
-		self.maximized=nil
 		self:_begin(input,function(_,delta)
 			if self.locked then return end
 			self.requestedSize=Vector2.new(w+delta.X,h+delta.Y)
@@ -1899,7 +1897,7 @@ function Manager:Tile()
 	local width,height=math.floor(v.X/columns),math.floor(v.Y/rows)
 	for i,ui in ipairs(visible) do
 		local x=((i-1)%columns)*width+4;local y=math.floor((i-1)/columns)*height+4
-		ui.requestedSize=Vector2.new(math.max(1,width-8),math.max(1,height-8))
+		ui.maximized=nil;ui.requestedSize=Vector2.new(math.max(1,width-8),math.max(1,height-8))
 		ui:_fit(false);ui:_moveWindow(x,y)
 	end
 end
@@ -5850,5 +5848,202 @@ do
  end
  local oldSupports=DockUI.Supports
  function DockUI:Supports(feature) return self:GetCapabilities()[feature]==true or oldSupports(self,feature) end
+end
+
+-- v2.2.0: native window actions and overflow-aware tab navigation.
+do
+ DockUI.VERSION="2.2.0"
+ local textService
+ pcall(function() textService=game:GetService("TextService") end)
+ local function textWidth(button,text)
+  if textService then
+   local ok,v=pcall(function() return textService:GetTextSize(text,button.TextSize,button.Font,Vector2.new(10000,1000)).X end)
+   if ok and type(v)=="number" and v>0 then return math.ceil(v) end
+  end
+  return math.ceil(#text*button.TextSize*.6)
+ end
+ local function tabWidth(ui,tab)
+  local icon=ui.iconsEnabled~=false and tab.icon and ui:ResolveIcon(tab.icon)
+  return math.max(65,textWidth(tab.button,tab.name)+(icon and ((ui.iconSize or 16)+26) or 20))
+ end
+ function DockUI:_syncWindowControls()
+  if not self.maximizeButton or self.unloaded then return end
+  self.maximizeButton.Text=self.maximized and "Restore" or "Maximize"
+  self:BindIcon(self.maximizeButton,self.maximized and "minimize-2" or "maximize-2",{only=true})
+  self.resizeGrip.Visible=not self.maximized
+  self.resizeGrip.Selectable=not self.maximized
+ end
+ function DockUI:IsMaximized() return self.maximized~=nil end
+ function DockUI:Minimize()
+  if self.unloaded then return false end
+  self:SetVisible(false);return true
+ end
+ function DockUI:Maximize()
+  if self.unloaded then return false end
+  if not self.visible then self:SetVisible(true) end
+  if not self.maximized then return self:ToggleMaximized() end
+  return true
+ end
+ function DockUI:RestoreWindow()
+  if self.unloaded then return false end
+  if self.maximized then self:ToggleMaximized() end
+  if not self.visible then self:SetVisible(true) end
+  return true
+ end
+ function DockUI:Close()
+  if self.unloaded then return false end
+  local manager,id=self.manager,self.windowId
+  local ok=self:Unload()
+  if ok and manager then manager:_removed(id,self) end
+  return ok
+ end
+ local priorFit=DockUI._fit
+ function DockUI:_fit(...)
+  local result=priorFit(self,...)
+  self:_syncWindowControls()
+  return result
+ end
+ local priorToggle=DockUI.ToggleMaximized
+ function DockUI:ToggleMaximized(...)
+  if self.unloaded then return false end
+  self:_cancelGesture()
+  self:ClosePopup("window-resized")
+  local result=priorToggle(self,...)
+  self:_syncWindowControls();return result
+ end
+ local priorPosition=DockUI.SetWindowPosition
+ function DockUI:SetWindowPosition(...)
+  local result=priorPosition(self,...);self:_syncWindowControls();return result
+ end
+ local priorApply=DockUI.ApplyLayout
+ function DockUI:ApplyLayout(...)
+  local ok,err=priorApply(self,...);self:_syncWindowControls();return ok,err
+ end
+ -- A bounded tab bar never displays a partially visible tab. Overflow is listed
+ -- in an asset-arrow menu; the selected tab is prioritized if it fits.
+ local function groupWidth(ui,scroll)
+  local w=ui.main.AbsoluteSize.X
+  if w<=1 then w=ui.requestedSize.X end
+  return math.max(0,w*scroll.Size.X.Scale+scroll.Size.X.Offset)
+ end
+ local function chooseTabs(ui,group,available)
+  local picked={};local used=0;local count=0
+  local function pick(t)
+   local nextWidth=tabWidth(ui,t)+(count>0 and 4 or 0)
+   if used+nextWidth<=available then picked[t]=true;used=used+nextWidth;count=count+1 end
+  end
+  for _,t in ipairs(group) do if t==ui.current then pick(t);break end end
+  for _,t in ipairs(group) do if t~=ui.current then pick(t) end end
+  return picked,count
+ end
+ local function layoutTopGroup(ui,scroll,overflow,pinned)
+  local group={};local total=0
+  for _,t in ipairs(ui.tabs) do
+   if (t.pinned==true)==pinned then
+    local w=tabWidth(ui,t)
+    t.button.Size=offset(w,ui.appearance.tabHeight)
+    total=total+w+(#group>0 and 4 or 0);table.insert(group,t)
+   end
+  end
+  local width=groupWidth(ui,scroll)
+  local needsMenu=#group>0 and total>math.max(0,width-8)
+  local reserve=needsMenu and 34 or 0
+  local original=scroll.Size
+  overflow.Position=UDim2.new(scroll.Position.X.Scale+original.X.Scale,scroll.Position.X.Offset+original.X.Offset-30,
+   scroll.Position.Y.Scale,scroll.Position.Y.Offset+4)
+  overflow.Size=offset(30,ui.appearance.tabHeight)
+  overflow.Visible=needsMenu
+  scroll.Size=UDim2.new(original.X.Scale,original.X.Offset-reserve,original.Y.Scale,original.Y.Offset)
+  scroll.ScrollingEnabled=false
+  scroll.CanvasPosition=Vector2.new(0,0);scroll.CanvasSize=offset(0,0)
+  local chosen=needsMenu and chooseTabs(ui,group,math.max(0,width-reserve-8)) or nil
+  for _,t in ipairs(group) do
+   t.button.Visible=not needsMenu or chosen[t]==true
+   t.button.Selectable=t.button.Visible
+  end
+  -- Distinguish the active group if an exceptionally long tab can only fit in its menu.
+  local active=ui.current
+  local hiddenActive=needsMenu and active and (active.pinned==true)==pinned and not chosen[active]
+  ui:_paint(overflow,"BackgroundColor3",hiddenActive and "accent" or "field")
+  ui:_paint(overflow,"TextColor3",hiddenActive and "ink" or "text")
+ end
+ local priorCanvas=DockUI._updateNavCanvas
+ function DockUI:_updateNavCanvas(scroll,strip)
+  if self.navigationOverflow and self.appearance and self.appearance.navigation=="Top" then
+   scroll.CanvasSize=offset(0,0);return
+  end
+  return priorCanvas(self,scroll,strip)
+ end
+ local priorChrome=DockUI._applyChrome
+ function DockUI:_applyChrome()
+  if self.unloaded or self.applyingWindowChrome then return end
+  self.applyingWindowChrome=true
+  priorChrome(self)
+  if self.maximizeButton and self.appearance and self.pinnedList then
+   local a=self.appearance
+   local y=a.header=="Profile" and 20 or 4
+   local controls={self.lockButton,self.hideButton,self.maximizeButton,self.closeButton}
+   for i,b in ipairs(controls) do
+    b.Position=UDim2.new(1,-(5-i)*34,0,y);b.Size=offset(32,30)
+   end
+   local titleX=self.titleBar.Position.X.Offset
+   self.titleBar.Size=UDim2.new(1,-140-titleX,0,a.header=="Profile" and 32 or 38)
+   self.profileSubtitle.Size=UDim2.new(1,-150-titleX,0,18)
+   if a.navigation=="Top" then
+    layoutTopGroup(self,self.tabList,self.navigationOverflow,false)
+    layoutTopGroup(self,self.pinnedList,self.pinnedOverflow,true)
+   else
+    self.navigationOverflow.Visible=false;self.pinnedOverflow.Visible=false
+    self.tabList.ScrollingEnabled=true;self.pinnedList.ScrollingEnabled=true
+    for _,t in ipairs(self.tabs) do t.button.Visible=true;t.button.Selectable=true end
+   end
+  end
+  self.applyingWindowChrome=false
+ end
+ local priorSelect=DockUI.SelectTab
+ function DockUI:SelectTab(tab)
+  local ok=priorSelect(self,tab)
+  if ok and self.navigationOverflow then self:_applyChrome() end
+  return ok
+ end
+ local priorFont=DockUI.SetFontScale
+ function DockUI:SetFontScale(scale)
+  local result=priorFont(self,scale)
+  if self.navigationOverflow then self:_applyChrome() end
+  return result
+ end
+ local function overflowButton(ui,name,pinned)
+  local b=ui:_button(ui.main,"More tabs",{Name=name,Size=offset(30,28),Visible=false})
+  ui:BindIcon(b,"chevron-down",{only=true})
+  b.Activated:Connect(function()
+   if ui.controlPopup and ui.controlPopup.anchor==b then ui:ClosePopup("closed");return end
+   local items={}
+   for _,tab in ipairs(ui.tabs) do
+    if (tab.pinned==true)==pinned then
+     local t=tab
+     table.insert(items,{text=t.name,icon=t.icon,radio=true,checked=function() return ui.current==t end,
+      callback=function() ui:SelectTab(t) end})
+    end
+   end
+   ui:OpenPopup(b,items,{Width=math.max(200,math.min(340,ui.main.AbsoluteSize.X-12)),MaxHeight=320})
+  end)
+  return b
+ end
+ local priorNew=DockUI.new
+ function DockUI.new(options)
+  local ui=priorNew(options)
+  if ui.unloaded then return ui end
+  local bar=ui.titleBar.Parent
+  ui.maximizeButton=ui:_button(bar,"Maximize",{Name="DockUIMaximize",Size=offset(32,30)})
+  ui.closeButton=ui:_button(bar,"Close",{Name="DockUIClose",Size=offset(32,30)})
+  ui:BindIcon(ui.closeButton,"x",{only=true})
+  ui.maximizeButton.Activated:Connect(function() ui:ToggleMaximized() end)
+  ui.closeButton.Activated:Connect(function() ui:Close() end)
+  ui.navigationOverflow=overflowButton(ui,"DockUINavOverflow",false)
+  ui.pinnedOverflow=overflowButton(ui,"DockUIPinnedOverflow",true)
+  ui:_syncWindowControls()
+  ui:_applyChrome()
+  return ui
+ end
 end
 return DockUI
