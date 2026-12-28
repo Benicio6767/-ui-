@@ -1,4 +1,4 @@
--- DockUI v0.5.0 | Original client-side Roblox Studio UI
+-- DockUI v1.0.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -149,7 +149,10 @@ function DockUI.new(options)
 	local parent = options.parent or player:WaitForChild("PlayerGui")
 	local name = options.name or "DockUI"
 	local existing = parent:FindFirstChild(name)
-	if existing then existing:Destroy() end
+	if existing then
+		assert(existing:GetAttribute("DockUIOwned")==true or options.replaceExisting==true,"A GUI with this name already exists")
+		existing:Destroy()
+	end
 	local self = setmetatable({
 		name=name, title=tostring(options.title or "DockUI"), connections={}, colors={},
 		tabs={}, byTab={}, bindings={}, stats={}, unloadCallbacks={}, floatOrder=12, fps=0,
@@ -159,6 +162,7 @@ function DockUI.new(options)
 	self:SetTheme(P[options.theme] and options.theme or "Graphite")
 	self.gui = make("ScreenGui",{Name=name,ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=20,
 		ZIndexBehavior=Enum.ZIndexBehavior.Sibling},parent)
+	self.gui:SetAttribute("DockUIOwned",true)
 	self.root = self:_frame(self.gui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
 	self.main = self:_frame(self.root,{Active=true,ClipsDescendants=true},"background")
 	self:_stroke(self.main)
@@ -195,6 +199,7 @@ function DockUI.new(options)
 	self.titleBar.InputBegan:Connect(function(input)
 		if self.locked then return end
 		local start=self.main.Position
+		self.maximized=nil
 		self:_begin(input,function(_,delta)
 			if self.locked then return end
 			self:_moveWindow(start.X.Offset+delta.X,start.Y.Offset+delta.Y)
@@ -203,6 +208,7 @@ function DockUI.new(options)
 	self.resizeGrip.InputBegan:Connect(function(input)
 		if self.locked then return end
 		local w,h=self.main.AbsoluteSize.X,self.main.AbsoluteSize.Y
+		self.maximized=nil
 		self:_begin(input,function(_,delta)
 			if self.locked then return end
 			self.requestedSize=Vector2.new(w+delta.X,h+delta.Y)
@@ -230,6 +236,8 @@ function DockUI.new(options)
 	self:_connect(UIS.WindowFocusReleased,function() self:_cancelGesture() end)
 	self:_connect(UIS.InputBegan,function(input, processed)
 		if input.UserInputType~=Enum.UserInputType.Keyboard then return end
+		if self.manager and self.manager.active~=self then return end
+		if self:_navKey(input,processed) then return end
 		if self.listening then
 			local bind=self.listening
 			self.listening=nil
@@ -245,6 +253,9 @@ function DockUI.new(options)
 		end
 	end)
 	self:_connect(self.root:GetPropertyChangedSignal("AbsoluteSize"),function()
+		if self.maximized then
+			local v=self.root.AbsoluteSize;self.requestedSize=Vector2.new(math.max(1,v.X-16),math.max(1,v.Y-16))
+		end
 		self:_fit(self.needsCenter==true)
 	end)
 	self:_connect(self.workspace:GetPropertyChangedSignal("AbsoluteSize"),function()
@@ -786,7 +797,7 @@ function Tree.copy(node)
 	return {kind="split",axis=node.axis,ratio=node.ratio,a=Tree.copy(node.a),b=Tree.copy(node.b)}
 end
 function Tree.decode(node,tab,seen,depth)
-	if type(node)~="table" or depth>60 then return nil end
+	if type(node)~="table" or depth>256 then return nil end
 	if node.kind=="stack" then
 		local ids={}
 		if type(node.ids)=="table" then for _,id in ipairs(node.ids) do
@@ -1063,6 +1074,7 @@ function Panel:_drag(input)
 	local initial=self.frame.AbsolutePosition-t.page.AbsolutePosition
 	local startTree=Tree.copy(t.tree)
 	local startSide=self.side;local oldX,oldY=self.x,self.y
+	local startLast,startAuto,startPeek=self.lastSide,self.autoHidden,self.peek
 	local origin=initial
 	local startPointer=pointer(input)-t.page.AbsolutePosition
 	local fraction=math.clamp((startPointer.X-initial.X)/math.max(1,self.frame.AbsoluteSize.X),0,1)
@@ -1080,7 +1092,7 @@ function Panel:_drag(input)
 		t:_preview(nil)
 		if not moved then if self.side=="floating" then ui:_raise(self) end;return end
 		if cancel then
-			self.side=startSide;self.x=oldX;self.y=oldY;t.tree=startTree;self:_refresh();t:_layout();return
+			self.side=startSide;self.lastSide=startLast;self.autoHidden=startAuto;self.peek=startPeek;self.x=oldX;self.y=oldY;t.tree=startTree;self:_refresh();t:_layout();return
 		end
 		local target=t:_hit(at)
 		if target then
@@ -1612,5 +1624,880 @@ function DockUI:_forgetConnection(connection)
 	local i=table.find(self.connections,connection)
 	if i then table.remove(self.connections,i) end
 end
+
+-- Versioned layout persistence v0.6.0 -----------------------------------------
+DockUI.VERSION="0.6.0"
+local MAX_LAYOUT_BYTES=65536
+DockUI.MAX_LAYOUT_BYTES=MAX_LAYOUT_BYTES
+
+local function profileName(name)
+	return type(name)=="string" and #name>=1 and #name<=32 and name:match("^[%w_%-]+$")~=nil
+end
+DockUI.IsProfileName=profileName
+local function shortString(v,max)
+	return type(v)=="string" and #v<=max and v or nil
+end
+local function bounded(v,default,lo,hi)
+	return math.clamp(finite(v,default),lo,hi)
+end
+local function validatedTree(node,known,seen,depth,budget)
+	if node==nil then return nil end
+	if type(node)~="table" or depth>256 or budget.count>=512 then error("Invalid docking tree") end
+	budget.count=budget.count+1
+	if node.kind=="stack" then
+		if type(node.ids)~="table" or #node.ids<1 or #node.ids>128 then error("Invalid stack") end
+		local ids={}
+		for _,id in ipairs(node.ids) do
+			if type(id)~="string" or not known[id] or seen[id] then error("Unknown or repeated panel in tree") end
+			seen[id]=true;table.insert(ids,id)
+		end
+		return {kind="stack",ids=ids,active=table.find(ids,node.active) and node.active or ids[1]}
+	elseif node.kind=="split" then
+		if node.axis~="x" and node.axis~="y" then error("Invalid split axis") end
+		if not node.a or not node.b then error("Incomplete split") end
+		return {kind="split",axis=node.axis,ratio=bounded(node.ratio,.5,.12,.88),
+			a=validatedTree(node.a,known,seen,depth+1,budget),b=validatedTree(node.b,known,seen,depth+1,budget)}
+	end
+	error("Unknown docking node")
+end
+-- Pure function usable on server, rejects unknown schemas and excessive trees.
+function DockUI.ValidateLayout(data)
+	local ok,clean=pcall(function()
+		assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3),"Unsupported layout version")
+		assert(type(data.tabs)=="table","Layout tabs missing")
+		local result={version=3,theme=shortString(data.theme,64) or "Graphite",tabs={},activeTab=shortString(data.activeTab,96)}
+		local w=type(data.window)=="table" and data.window or {}
+		result.window={x=bounded(w.x,0,-10000,10000),y=bounded(w.y,0,-10000,10000),
+			w=bounded(w.w,1020,160,10000),h=bounded(w.h,660,120,10000)}
+		local design=type(data.design)=="table" and data.design or {}
+		result.design={density=DENSITY[design.density] and design.density or "Normal",fontScale=bounded(design.fontScale,1,.8,1.25),
+			animations=design.animations~=false}
+		result.visible=data.visible~=false;result.locked=data.locked==true
+		local tabs,total=0,0
+		for name,entries in pairs(data.tabs) do
+			tabs=tabs+1
+			assert(tabs<=32 and shortString(name,96) and type(entries)=="table","Invalid or excessive tabs")
+			local dst={};local known={};result.tabs[name]=dst
+			for id,record in pairs(entries) do
+				if id~="_dockTree" then
+					total=total+1
+					assert(total<=256 and shortString(id,96) and type(record)=="table","Invalid or excessive panels")
+					local side=validSide(record.side,"center")
+					dst[id]={side=side,lastSide=validSide(record.lastSide,"center"),
+						order=bounded(record.order,0,-10000,10000),x=bounded(record.x,0,-10000,10000),
+						y=bounded(record.y,0,-10000,10000),w=bounded(record.w,320,100,10000),
+						h=bounded(record.h,250,80,10000),collapsed=record.collapsed==true,autoHidden=record.autoHidden==true}
+					known[id]=true
+				end
+			end
+			dst._dockTree=validatedTree(entries._dockTree,known,{},0,{count=0})
+		end
+		if type(data.customTheme)=="table" then
+			local palette={}
+			for key in pairs(P.Graphite) do
+				local color=data.customTheme[key]
+				assert(type(color)=="string" and color:match("^#?%x%x%x%x%x%x$"),"Invalid theme token")
+				palette[key]=color
+			end
+			result.customTheme=palette
+		end
+		return result
+	end)
+	if not ok then return nil,tostring(clean) end
+	return clean
+end
+local priorGetLayout=DockUI.GetLayout
+function DockUI:GetLayout()
+	local data=priorGetLayout(self)
+	data.version=3;data.visible=self.visible;data.locked=self.locked;data.design.animations=self.motionEnabled~=false
+	local custom=self.customThemes and self.customThemes[self.theme]
+	if custom then
+		data.customTheme={}
+		for key,value in pairs(custom) do
+			-- Convert Color3 to hexadecimal without relying on platform-specific persistence.
+			data.customTheme[key]=string.format("#%02X%02X%02X",math.floor(value.R*255+.5),math.floor(value.G*255+.5),math.floor(value.B*255+.5))
+		end
+	end
+	return data
+end
+local priorApplyLayout=DockUI.ApplyLayout
+function DockUI:ApplyLayout(data)
+	local clean,err=DockUI.ValidateLayout(data)
+	if not clean then return false,err end
+	if clean.customTheme then
+		local ok,message=self:RegisterTheme(clean.theme,clean.customTheme)
+		if not ok then return false,message end
+	end
+	self.maximized=nil
+	clean.version=2
+	if not priorApplyLayout(self,clean) then return false,"Could not apply layout" end
+	self:SetAnimations(clean.design.animations)
+	self:SetLocked(clean.locked);self:SetVisible(clean.visible)
+	return true
+end
+function DockUI.EncodeLayout(data)
+	local clean,err=DockUI.ValidateLayout(data)
+	if not clean then return nil,err end
+	local ok,json=pcall(function() return game:GetService("HttpService"):JSONEncode(clean) end)
+	if not ok then return nil,tostring(json) end
+	if #json>MAX_LAYOUT_BYTES then return nil,"Layout exceeds 64 KiB" end
+	return json
+end
+function DockUI.DecodeLayout(json)
+	if type(json)~="string" or #json>MAX_LAYOUT_BYTES then return nil,"Invalid layout size" end
+	local ok,data=pcall(function() return game:GetService("HttpService"):JSONDecode(json) end)
+	if not ok then return nil,"Malformed JSON" end
+	return DockUI.ValidateLayout(data)
+end
+function DockUI:ExportLayout() return DockUI.EncodeLayout(self:GetLayout()) end
+function DockUI:ImportLayout(json)
+	local data,err=DockUI.DecodeLayout(json)
+	if not data then return false,err end
+	return self:ApplyLayout(data)
+end
+
+function DockUI.MemoryStore()
+	local profiles={}
+	return {
+		Read=function(_,name) return true,profiles[name] end,
+		Write=function(_,name,payload)
+			local n=0;for _ in pairs(profiles) do n=n+1 end
+			if not profiles[name] and n>=8 then return false,"Profile limit reached" end
+			profiles[name]=payload;return true
+		end,
+		Delete=function(_,name) profiles[name]=nil;return true end,
+		List=function() local names={};for name in pairs(profiles) do table.insert(names,name) end;table.sort(names);return true,names end,
+	}
+end
+function DockUI.RemoteStore(remote)
+	assert(remote and remote:IsA("RemoteFunction"),"Expected RemoteFunction")
+	return {
+		Read=function(_,name) return remote:InvokeServer("read",name) end,
+		Write=function(_,name,payload) return remote:InvokeServer("write",name,payload) end,
+		Delete=function(_,name) return remote:InvokeServer("delete",name) end,
+		List=function() return remote:InvokeServer("list") end,
+	}
+end
+function DockUI:SetLayoutStore(adapter)
+	assert(type(adapter)=="table" and type(adapter.Read)=="function" and type(adapter.Write)=="function","Expected a layout store adapter")
+	self:StopAutosave()
+	self.layoutStore=adapter
+	return self
+end
+function DockUI:_storeCall(method,...)
+	if self.unloaded then return false,"UI unloaded" end
+	local adapter=self.layoutStore
+	if not adapter or type(adapter[method])~="function" then return false,"No compatible layout store configured" end
+	local ok,success,value=pcall(adapter[method],adapter,...)
+	if not ok then return false,tostring(success) end
+	return success==true,value
+end
+function DockUI:SaveProfile(name)
+	name=name or "default"
+	if not profileName(name) then return false,"Invalid profile name" end
+	local json,err=self:ExportLayout();if not json then return false,err end
+	return self:_storeCall("Write",name,json)
+end
+function DockUI:LoadProfile(name)
+	name=name or "default"
+	if not profileName(name) then return false,"Invalid profile name" end
+	local ok,value=self:_storeCall("Read",name)
+	if not ok then return false,value end
+	if type(value)~="string" then return false,"Profile not found" end
+	return self:ImportLayout(value)
+end
+function DockUI:DeleteProfile(name)
+	if not profileName(name) then return false,"Invalid profile name" end
+	return self:_storeCall("Delete",name)
+end
+function DockUI:ListProfiles() return self:_storeCall("List") end
+
+-- Canonical fingerprint does not depend on JSON dictionary iteration order.
+local function fingerprint(v)
+	if type(v)~="table" then return type(v)..":"..tostring(v) end
+	local keys={};for k in pairs(v) do table.insert(keys,k) end
+	table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+	local chunks={}
+	for _,k in ipairs(keys) do
+		local key=tostring(k);local value=fingerprint(v[k])
+		table.insert(chunks,#key..":"..key..#value..":"..value)
+	end
+	return "{"..table.concat(chunks).."}"
+end
+function DockUI:StartAutosave(name,interval)
+	if not self.layoutStore then return false,"Configure a store first" end
+	name=name or "default"
+	if not profileName(name) then return false,"Invalid profile name" end
+	self:StopAutosave()
+	local state={name=name,interval=math.clamp(finite(interval,30),10,600),elapsed=0,busy=false,last=nil}
+	self.autosave=state
+	state.connection=self:_connect(RunService.Heartbeat,function(dt)
+		state.elapsed=state.elapsed+dt
+		if state.elapsed<state.interval or state.busy or self.gesture or self.unloaded then return end
+		state.elapsed=0
+		local current=fingerprint(self:GetLayout())
+		if current==state.last then return end
+		state.busy=true
+		task.spawn(function()
+			if self.autosave~=state or self.unloaded then state.busy=false;return end
+			local ok,err=self:SaveProfile(state.name)
+			if self.autosave==state and ok then state.last=current end
+			if not ok then state.lastError=err end
+			state.busy=false
+		end)
+	end)
+	return true
+end
+function DockUI:StopAutosave()
+	local s=self.autosave
+	self.autosave=nil
+	if s and s.connection then self:_forgetConnection(s.connection) end
+end
+
+-- Multiple windows v0.7.0 -----------------------------------------------------
+DockUI.VERSION="0.7.0"
+local Manager={}
+Manager.__index=Manager
+local managerSerial=0
+local function copyDict(t) local out={};for k,v in pairs(t or {}) do out[k]=v end;return out end
+function DockUI.newManager(options)
+	options=options or {}
+	managerSerial=managerSerial+1
+	local self=setmetatable({name=(options.name or "DockWorkspace").."_"..managerSerial,windows={},order={},
+		active=nil,factories={},destroyed=false,theme=options.theme,density=options.density,
+		baseDisplayOrder=bounded(options.displayOrder,40,0,10000)},Manager)
+	self.input=UIS.InputBegan:Connect(function(input)
+		if not starts(input) or self.destroyed then return end
+		local at=pointer(input)
+		for i=#self.order,1,-1 do
+			local id=self.order[i];local ui=self.windows[id]
+			if ui and not ui.unloaded then
+				if ui.visible and (ui.modal or ui.commandDialog) then self:Focus(id);break end
+				local obj=ui.visible and ui.main or ui.restore
+				local p,s=obj.AbsolutePosition,obj.AbsoluteSize
+				if at.X>=p.X and at.Y>=p.Y and at.X<=p.X+s.X and at.Y<=p.Y+s.Y then
+					self:Focus(id);break
+				end
+			end
+		end
+	end)
+	return self
+end
+function Manager:_refresh()
+	local hidden=0
+	for i,id in ipairs(self.order) do
+		local ui=self.windows[id]
+		if ui then
+			ui.gui.DisplayOrder=self.baseDisplayOrder+i
+			if not ui.visible then
+				hidden=hidden+1
+				ui.restore.Position=UDim2.new(1,-12,0,12+(hidden-1)*38)
+			end
+		end
+	end
+end
+function Manager:Focus(id)
+	local ui=type(id)=="table" and id or self.windows[id]
+	if not ui or ui.manager~=self or ui.unloaded then return false end
+	id=ui.windowId
+	if self.active and self.active~=ui then
+		self.active:_cancelGesture()
+		if self.active.listening then self.active.listening:Refresh();self.active.listening=nil end
+	end
+	local at=table.find(self.order,id);if at then table.remove(self.order,at) end
+	table.insert(self.order,id);self.active=ui;self:_refresh()
+	return true
+end
+function Manager:_removed(id,ui)
+	if self.windows[id]~=ui then return end
+	self.windows[id]=nil
+	local index=table.find(self.order,id);if index then table.remove(self.order,index) end
+	if self.active==ui then self.active=self.windows[self.order[#self.order]] end
+	self:_refresh()
+end
+function Manager:CreateWindow(id,options,builder)
+	assert(not self.destroyed,"Window manager destroyed")
+	assert(profileName(id),"Window ID must be alphanumeric, underscore or hyphen")
+	assert(not self.windows[id],"Window ID already exists")
+	assert(#self.order<16,"Window limit reached")
+	local opts=copyDict(options)
+	opts.name=self.name.."_"..id
+	opts.title=opts.title or id;opts.theme=opts.theme or self.theme;opts.density=opts.density or self.density
+	local ui=DockUI.new(opts)
+	ui.manager=self;ui.windowId=id
+	self.windows[id]=ui;table.insert(self.order,id)
+	ui:OnUnload(function() self:_removed(id,ui) end)
+	ui.titleBar.InputBegan:Connect(function(input) if starts(input) then self:Focus(id) end end)
+	ui.restore.Activated:Connect(function() self:Focus(id) end)
+	if #self.order>1 then
+		local shift=math.min(120,(#self.order-1)*28)
+		ui:_moveWindow(ui.main.Position.X.Offset+shift,ui.main.Position.Y.Offset+shift)
+	end
+	self:Focus(id)
+	if type(builder)=="function" then
+		local ok,err=pcall(builder,ui)
+		if not ok then self:CloseWindow(id);error(err) end
+	end
+	return ui
+end
+function Manager:GetWindow(id) return self.windows[id] end
+function Manager:CloseWindow(id)
+	local ui=self.windows[id]
+	if not ui then return false end
+	self:_removed(id,ui);ui:Unload()
+	return true
+end
+function Manager:SetTheme(name)
+	local success=true
+	for _,ui in pairs(self.windows) do if not ui:SetTheme(name) then success=false end end
+	if success then self.theme=name end
+	return success
+end
+function Manager:SetDensity(mode)
+	if not DENSITY[mode] then return false end
+	self.density=mode
+	for _,ui in pairs(self.windows) do ui:SetDensity(mode) end
+	return true
+end
+function Manager:Tile()
+	local visible={}
+	for _,id in ipairs(self.order) do local ui=self.windows[id];if ui and ui.visible then table.insert(visible,ui) end end
+	if #visible==0 then return end
+	local v=visible[1].root.AbsoluteSize
+	local columns=math.ceil(math.sqrt(#visible))
+	local rows=math.ceil(#visible/columns)
+	local width,height=math.floor(v.X/columns),math.floor(v.Y/rows)
+	for i,ui in ipairs(visible) do
+		local x=((i-1)%columns)*width+4;local y=math.floor((i-1)/columns)*height+4
+		ui.requestedSize=Vector2.new(math.max(1,width-8),math.max(1,height-8))
+		ui:_fit(false);ui:_moveWindow(x,y)
+	end
+end
+function Manager:Cascade()
+	for i,id in ipairs(self.order) do
+		local ui=self.windows[id]
+		if ui and ui.visible then ui:Center();ui:_moveWindow(ui.main.Position.X.Offset+(i-1)*24,ui.main.Position.Y.Offset+(i-1)*24) end
+	end
+end
+function Manager:GetWorkspace()
+	local data={version=1,kind="DockUIWorkspace",order={},windows={},active=self.active and self.active.windowId}
+	for _,id in ipairs(self.order) do
+		local ui=self.windows[id]
+		if ui and not ui.unloaded then table.insert(data.order,id);data.windows[id]=ui:GetLayout() end
+	end
+	return data
+end
+function Manager:ApplyWorkspace(data)
+	if type(data)~="table" or data.version~=1 or data.kind~="DockUIWorkspace" or type(data.windows)~="table" then return false,"Invalid workspace" end
+	local valid={};local count=0
+	for id,layout in pairs(data.windows) do
+		count=count+1
+		if count>16 or not profileName(id) then return false,"Invalid workspace window" end
+		local clean,err=DockUI.ValidateLayout(layout)
+		if not clean then return false,err end
+		valid[id]=clean
+	end
+	for id,layout in pairs(valid) do
+		local ui=self.windows[id]
+		if ui then
+			local ok,err=ui:ApplyLayout(layout)
+			if not ok then return false,err end
+		end
+	end
+	if type(data.order)=="table" then
+		local order,seen={},{}
+		for _,id in ipairs(data.order) do if type(id)=="string" and self.windows[id] and not seen[id] then seen[id]=true;table.insert(order,id) end end
+		for _,id in ipairs(self.order) do if self.windows[id] and not seen[id] then seen[id]=true;table.insert(order,id) end end
+		self.order=order
+	end
+	if self.windows[data.active] then self:Focus(data.active) else self:_refresh() end
+	return true
+end
+function Manager:ExportWorkspace()
+	local ok,value=pcall(function() return game:GetService("HttpService"):JSONEncode(self:GetWorkspace()) end)
+	if not ok then return nil,tostring(value) end
+	if #value>262144 then return nil,"Workspace exceeds 256 KiB" end
+	return value
+end
+function Manager:ImportWorkspace(json)
+	if type(json)~="string" or #json>262144 then return false,"Invalid workspace size" end
+	local ok,value=pcall(function() return game:GetService("HttpService"):JSONDecode(json) end)
+	if not ok then return false,"Malformed workspace JSON" end
+	return self:ApplyWorkspace(value)
+end
+-- Explicit factory-backed transfer. Widgets can bind to the same application state.
+function Manager:RegisterDockFactory(id,builder)
+	assert(profileName(id) and type(builder)=="function","Invalid dock factory")
+	self.factories[id]=builder
+end
+function Manager:CreateDock(windowId,tabName,title,options,factoryId)
+	local ui=self.windows[windowId]
+	local builder=self.factories[factoryId]
+	if not ui or not builder then return nil,"Unknown window or factory" end
+	local panel=ui:Tab(tabName):Dock(title,options)
+	local ok,err=pcall(builder,panel,ui)
+	if not ok then panel:Destroy();return nil,tostring(err) end
+	panel.factoryId=factoryId
+	return panel
+end
+function Manager:TransferDock(panel,windowId,tabName)
+	if not panel or panel.destroyed or panel.ui.manager~=self then return nil,"Panel not managed here" end
+	local dest=self.windows[windowId]
+	if not dest or dest==panel.ui then return nil,"Select another window" end
+	if not self.factories[panel.factoryId] then return nil,"Dock has no registered factory" end
+	local target=dest:Tab(tabName or panel.tab.name)
+	if target.byId[panel.id] then return nil,"Destination already contains this ID" end
+	local new,err=self:CreateDock(windowId,target.name,panel.title,{id=panel.id,side=panel.side,
+		x=panel.x,y=panel.y,width=panel.floatW,height=panel.floatH},panel.factoryId)
+	if not new then return nil,err end
+	new:SetCollapsed(panel.collapsed)
+	if panel.autoHidden then new:SetAutoHide(true) end
+	panel:Destroy()
+	self:Focus(windowId)
+	return new
+end
+function Manager:Destroy()
+	if self.destroyed then return end
+	self.destroyed=true;self.input:Disconnect()
+	local ids={};for _,id in ipairs(self.order) do table.insert(ids,id) end
+	for _,id in ipairs(ids) do self:CloseWindow(id) end
+	self.active=nil;table.clear(self.factories)
+end
+local windowVisible=DockUI.SetVisible
+function DockUI:SetVisible(value)
+	windowVisible(self,value)
+	if self.manager then
+		if self.visible then self.manager:Focus(self) else self.manager:_refresh() end
+	end
+end
+function DockUI:Focus()
+	if self.manager then return self.manager:Focus(self) end
+	return not self.unloaded
+end
+
+-- Interaction and accessibility v0.8.0 ---------------------------------------
+DockUI.VERSION="0.8.0"
+function Panel:Focus()
+	if self.destroyed or self.ui.unloaded then return false end
+	local ui=self.ui
+	ui:SetVisible(true);ui:Focus();ui:SelectTab(self.tab)
+	if self.autoHidden then self.peek=true;self.x=119;self.y=4 end
+	if self.side=="floating" then ui:_raise(self) else
+		local leaf=Tree.find(self.tab.tree,self.id)
+		if leaf then leaf.active=self.id end
+	end
+	self.tab:_layout()
+	pcall(function() game:GetService("GuiService").SelectedObject=self.header end)
+	return true
+end
+function DockUI:ToggleMaximized()
+	if self.unloaded then return false end
+	if self.maximized then
+		local old=self.maximized
+		self.maximized=nil;self.requestedSize=old.size;self:_fit(false);self:_moveWindow(old.x,old.y)
+	else
+		self.maximized={size=self.requestedSize,x=self.main.Position.X.Offset,y=self.main.Position.Y.Offset}
+		local v=self.root.AbsoluteSize
+		self.requestedSize=Vector2.new(math.max(1,v.X-16),math.max(1,v.Y-16));self:_fit(false);self:_moveWindow(8,8)
+	end
+	return true
+end
+function DockUI:RegisterCommand(id,title,callback,keywords)
+	assert(profileName(id) and type(callback)=="function","Invalid command")
+	self.commands=self.commands or {}
+	self.commands[id]={id=id,title=tostring(title),keywords=tostring(keywords or ""),run=callback}
+	return self
+end
+function DockUI:RemoveCommand(id)
+	if self.commands then self.commands[id]=nil end
+end
+function DockUI:_commandItems()
+	local result={
+		{id="center",title="Center window",run=function() self:Center() end},
+		{id="maximize",title=self.maximized and "Restore window size" or "Maximize window",run=function() self:ToggleMaximized() end},
+		{id="lock",title=self.locked and "Unlock layout" or "Lock layout",run=function() self:SetLocked(not self.locked) end},
+		{id="undo",title="Undo layout",run=function() self:UndoLayout() end},
+		{id="redo",title="Redo layout",run=function() self:RedoLayout() end},
+	}
+	for _,t in ipairs(self.tabs) do
+		table.insert(result,{id="tab:"..t.name,title="Open tab: "..t.name,run=function() self:SelectTab(t) end})
+		for _,p in ipairs(t.panels) do
+			table.insert(result,{id="panel:"..t.name..":"..p.id,title="Focus panel: "..p.title,keywords=t.name,run=function() p:Focus() end})
+		end
+	end
+	for _,c in pairs(self.commands or {}) do table.insert(result,c) end
+	table.sort(result,function(a,b) return a.title<b.title end)
+	return result
+end
+function DockUI:RunCommand(id)
+	for _,c in ipairs(self:_commandItems()) do
+		if c.id==id then call(c.run);return true end
+	end
+	return false
+end
+function DockUI:CloseCommandPalette()
+	local dialog=self.commandDialog
+	if not dialog then return end
+	self.commandDialog=nil
+	if dialog.box then pcall(function() dialog.box:ReleaseFocus() end) end
+	if dialog.frame and dialog.frame.Parent then discard(self,dialog.frame) end
+end
+function DockUI:OpenCommandPalette()
+	if self.unloaded then return false end
+	self:SetVisible(true);self:Focus();self:_cancelGesture()
+	self:CloseCommandPalette()
+	local frame=self:_frame(self.root,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(0,0,0),
+		BackgroundTransparency=.38,ZIndex=190,Active=true})
+	local popup=self:_frame(frame,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.fromScale(.5,.10),
+		Size=UDim2.new(.88,0,.72,0),ClipsDescendants=true},"panel")
+	make("UISizeConstraint",{MaxSize=Vector2.new(520,420)},popup);self:_stroke(popup)
+	self:_text(popup,"Command palette",{Position=offset(10,4),Size=size(-50,26),Font=Enum.Font.BuilderSansBold})
+	local close=self:_button(popup,"×",{Position=UDim2.new(1,-34,0,4),Size=offset(30,26)})
+	local box=make("TextBox",{Position=offset(10,34),Size=size(-20,34),Text="",PlaceholderText="Search commands and panels",
+		Font=Enum.Font.BuilderSans,TextSize=14,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left},popup)
+	self:_paint(box,"BackgroundColor3","field");self:_paint(box,"TextColor3","text");self:_paint(box,"PlaceholderColor3","muted");inset(box,6)
+	local results=self:_scroll(popup,{Position=offset(10,76),Size=UDim2.new(1,-20,1,-84)})
+	list(results,3)
+	local d={frame=frame,box=box,results=results,buttons={},items={},index=1,all=self:_commandItems()}
+	self.commandDialog=d
+	local function drawSelection()
+		for i,b in ipairs(d.buttons) do
+			self:_paint(b,"BackgroundColor3",d.index==i and "accent" or "field")
+			self:_paint(b,"TextColor3",d.index==i and "ink" or "text")
+		end
+		local y=(d.index-1)*31
+		local top=results.CanvasPosition.Y
+		if y<top then results.CanvasPosition=Vector2.new(0,y)
+		elseif y+31>top+results.AbsoluteSize.Y then results.CanvasPosition=Vector2.new(0,math.max(0,y+31-results.AbsoluteSize.Y)) end
+	end
+	function d.run(index)
+		local item=d.items[index]
+		if item then self:CloseCommandPalette();call(item.run) end
+	end
+	function d.move(delta)
+		if #d.items==0 then return end
+		d.index=math.clamp(d.index+delta,1,#d.items);drawSelection()
+	end
+	local function filter()
+		for _,b in ipairs(d.buttons) do discard(self,b) end;d.buttons={};d.items={};d.index=1
+		local q=string.lower(box.Text)
+		for _,item in ipairs(d.all) do
+			if string.find(string.lower(item.title.." "..(item.keywords or "")),q,1,true) and #d.items<80 then table.insert(d.items,item) end
+		end
+		for i,item in ipairs(d.items) do
+			local b=self:_button(results,item.title,{Size=size(-5,28),LayoutOrder=i,TextXAlignment=Enum.TextXAlignment.Left})
+			table.insert(d.buttons,b);b.Activated:Connect(function() d.run(i) end)
+		end
+		results.CanvasSize=offset(0,#d.items*31);results.CanvasPosition=Vector2.new(0,0)
+		drawSelection()
+	end
+	close.Activated:Connect(function() self:CloseCommandPalette() end)
+	box:GetPropertyChangedSignal("Text"):Connect(filter)
+	box.FocusLost:Connect(function(enter) if enter and self.commandDialog==d then d.run(d.index) end end)
+	filter()
+	pcall(function() box:CaptureFocus() end)
+	return true
+end
+function DockUI:_navKey(input,processed)
+	if self.modal and input.KeyCode==Enum.KeyCode.Escape then
+		if self.modal.Parent then discard(self,self.modal) end;self.modal=nil;return true
+	end
+	if self.commandDialog then
+		local d=self.commandDialog
+		if input.KeyCode==Enum.KeyCode.Escape then self:CloseCommandPalette()
+		elseif input.KeyCode==Enum.KeyCode.Up then d.move(-1)
+		elseif input.KeyCode==Enum.KeyCode.Down then d.move(1)
+		elseif input.KeyCode==Enum.KeyCode.Return or input.KeyCode==Enum.KeyCode.KeypadEnter then d.run(d.index) end
+		return true
+	end
+	if processed or UIS:GetFocusedTextBox() or self.listening then return false end
+	local ctrl=UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl)
+	if ctrl and input.KeyCode==Enum.KeyCode.P then self:OpenCommandPalette();return true end
+	if ctrl and input.KeyCode==Enum.KeyCode.Z and self.history then self:UndoLayout();return true end
+	if ctrl and input.KeyCode==Enum.KeyCode.Y and self.history then self:RedoLayout();return true end
+	return false
+end
+-- Layout history: gesture completions and explicit panel/layout actions.
+-- History does not recreate destroyed panels or undo application data changes.
+function DockUI:EnableHistory(limit)
+	self.history={limit=math.floor(bounded(limit,30,2,100)),items={},index=0,depth=0,applying=false}
+	self:CheckpointLayout()
+	return self
+end
+function DockUI:CheckpointLayout()
+	local h=self.history
+	if not h or h.applying then return false end
+	local snap=self:GetLayout()
+	local key=fingerprint(snap)
+	if h.items[h.index] and h.items[h.index].key==key then return false end
+	for i=#h.items,h.index+1,-1 do table.remove(h.items,i) end
+	table.insert(h.items,{snapshot=snap,key=key})
+	while #h.items>h.limit do table.remove(h.items,1) end
+	h.index=#h.items
+	return true
+end
+function DockUI:_historyStep(delta)
+	local h=self.history
+	if not h then return false,"History not enabled" end
+	local index=h.index+delta
+	if index<1 or index>#h.items then return false,"No layout history in that direction" end
+	h.applying=true
+	local ok,applied,err=pcall(self.ApplyLayout,self,h.items[index].snapshot)
+	h.applying=false
+	if not ok then return false,tostring(applied) end
+	if applied then h.index=index;return true end
+	return false,err
+end
+function DockUI:UndoLayout() return self:_historyStep(-1) end
+function DockUI:RedoLayout() return self:_historyStep(1) end
+local historyBegin=DockUI._begin
+function DockUI:_begin(input,onMove,onEnd)
+	return historyBegin(self,input,onMove,function(at,cancel)
+		call(onEnd,at,cancel)
+		if not cancel then self:CheckpointLayout() end
+	end)
+end
+local function historyWrap(class,name,getUI)
+	local previous=class[name]
+	class[name]=function(obj,...)
+		local ui=getUI(obj)
+		local h=ui.history
+		if not h or h.applying then return previous(obj,...) end
+		h.depth=h.depth+1
+		local result=table.pack(pcall(previous,obj,...))
+		h.depth=h.depth-1
+		if not result[1] then error(result[2],2) end
+		if h.depth==0 and not ui.gesture then ui:CheckpointLayout() end
+		return table.unpack(result,2,result.n)
+	end
+end
+for _,method in ipairs({"Dock","Float","Split","SetAutoHide","SetCollapsed"}) do
+	historyWrap(Panel,method,function(panel) return panel.ui end)
+end
+for _,method in ipairs({"ToggleMaximized","Center","SetTheme","SetDensity","SetFontScale","SetLocked","ApplyLayout"}) do
+	historyWrap(DockUI,method,function(ui) return ui end)
+end
+local historyVisible=DockUI.SetVisible
+function DockUI:SetVisible(value)
+	if not value then self:CloseCommandPalette() end
+	return historyVisible(self,value)
+end
+-- Native GuiButton selection enables Roblox's gamepad selection flow.
+local navigationButton=DockUI._button
+function DockUI:_button(parent,text,props,token)
+	local obj=navigationButton(self,parent,text,props,token)
+	obj.Selectable=(props==nil or props.Selectable~=false)
+	return obj
+end
+
+-- Reliability, bounds and lifecycle v0.9.0 ----------------------------------
+DockUI.VERSION="0.9.0"
+local guardedTab=DockUI.Tab
+function DockUI:Tab(name)
+	assert(not self.unloaded,"UI unloaded")
+	name=tostring(name)
+	assert(#name>0 and #name<=96,"Invalid tab name")
+	assert(self.byTab[name] or #self.tabs<32,"Tab limit reached")
+	return guardedTab(self,name)
+end
+local guardedDock=Tab.Dock
+function Tab:Dock(title,options)
+	assert(not self.destroyed and not self.ui.unloaded,"Tab unavailable")
+	local id=tostring(type(options)=="table" and options.id or title)
+	assert(#id>0 and #id<=96 and id~="_dockTree","Invalid panel ID")
+	local count=0
+	for _,t in ipairs(self.ui.tabs) do count=count+#t.panels end
+	assert(count<256,"Panel limit reached")
+	return guardedDock(self,title,options)
+end
+local guardedRow=Panel._row
+function Panel:_row(height)
+	assert(not self.destroyed and not self.ui.unloaded,"Panel unavailable")
+	return guardedRow(self,height)
+end
+local oldDestroyPanel=Panel.Destroy
+function Panel:Destroy()
+	if self.destroyed then return end
+	-- Cancel first: a canceled drag restores the previous tree.
+	self.ui:_cancelGesture()
+	return oldDestroyPanel(self)
+end
+local safeSelectTab=DockUI.SelectTab
+function DockUI:SelectTab(tab)
+	local target=type(tab)=="string" and self.byTab[tab] or tab
+	if type(target)~="table" or target.destroyed or target.ui~=self or self.unloaded then return false end
+	safeSelectTab(self,target)
+	return true
+end
+local batchLayout=Tab._layout
+function Tab:_layout()
+	if self.destroyed or self.destroying then return end
+	if self.ui.batchDepth and self.ui.batchDepth>0 then self.layoutDirty=true;return end
+	batchLayout(self)
+end
+function DockUI:BatchLayout(callback)
+	assert(type(callback)=="function" and not self.unloaded,"Expected active UI and callback")
+	self.batchDepth=(self.batchDepth or 0)+1
+	local out=table.pack(pcall(callback,self))
+	self.batchDepth=self.batchDepth-1
+	if self.batchDepth==0 then
+		for _,tab in ipairs(self.tabs) do if tab.layoutDirty then tab:_layout() end end
+	end
+	if not out[1] then return false,tostring(out[2]) end
+	return true,table.unpack(out,2,out.n)
+end
+function Tab:Destroy()
+	if self.destroyed or self==self.ui.home or self.ui.unloaded then return false end
+	local ui=self.ui
+	ui:_cancelGesture()
+	self.destroying=true
+	for i=#self.panels,1,-1 do self.panels[i]:Destroy() end
+	self.destroying=false;self.destroyed=true
+	ui.byTab[self.name]=nil
+	local index=table.find(ui.tabs,self);if index then table.remove(ui.tabs,index) end
+	if ui.current==self then ui:SelectTab(ui.home) end
+	discard(ui,self.button);discard(ui,self.page)
+	table.clear(self.views);table.clear(self.rects);table.clear(self.railButtons)
+	self.tree=nil
+	if ui.history then ui:EnableHistory(ui.history.limit) end
+	ui:_updateStatus()
+	return true
+end
+function DockUI:ValidateInvariants()
+	local issues={}
+	local function issue(s) table.insert(issues,s) end
+	for _,tab in ipairs(self.tabs) do
+		if self.byTab[tab.name]~=tab then issue("Tab index mismatch: "..tab.name) end
+		local seen,walking={},{}
+		local function walk(n,depth)
+			if not n then return end
+			if walking[n] or depth>256 then issue("Tree cycle/depth in "..tab.name);return end
+			walking[n]=true
+			if n.kind=="stack" then
+				if #n.ids==0 or not table.find(n.ids,n.active) then issue("Invalid stack selection: "..tab.name) end
+				for _,id in ipairs(n.ids) do
+					if seen[id] then issue("Repeated dock: "..id) end
+					seen[id]=true
+					local p=tab.byId[id]
+					if not p or p.side=="floating" then issue("Invalid tree membership: "..id) end
+				end
+			elseif n.kind=="split" then
+				if not n.a or not n.b or (n.axis~="x" and n.axis~="y") then issue("Invalid split: "..tab.name) end
+				walk(n.a,depth+1);walk(n.b,depth+1)
+			else issue("Unknown node") end
+			walking[n]=nil
+		end
+		walk(tab.tree,0)
+		for _,p in ipairs(tab.panels) do
+			if p.destroyed or tab.byId[p.id]~=p then issue("Panel index mismatch: "..p.id) end
+			if p.side~="floating" and not seen[p.id] then issue("Dock missing from tree: "..p.id) end
+			if p.autoHidden and p.side~="floating" then issue("Auto-hide panel attached to tree: "..p.id) end
+		end
+	end
+	return #issues==0,issues
+end
+function DockUI:GetAutosaveStatus()
+	local state=self.autosave
+	if not state then return {enabled=false} end
+	return {enabled=true,profile=state.name,interval=state.interval,busy=state.busy,lastError=state.lastError}
+end
+local lifecycleVisible=DockUI.SetVisible
+function DockUI:SetVisible(value)
+	if not value then
+		if self.modal and self.modal.Parent then discard(self,self.modal);self.modal=nil end
+		for _,entry in pairs(self.contextMenus or {}) do entry.close() end
+	end
+	return lifecycleVisible(self,value)
+end
+local lifecycleCleanup=DockUI._cleanup
+function DockUI:_cleanup()
+	if self.unloaded then return end
+	self:StopAutosave()
+	self:CloseCommandPalette()
+	for _,entry in pairs(self.contextMenus or {}) do entry.close() end
+	lifecycleCleanup(self)
+	if self.contextMenus then table.clear(self.contextMenus) end
+	if self.commands then table.clear(self.commands) end
+	self.history=nil;self.layoutStore=nil
+end
+local cleanupNew=DockUI.new
+function DockUI.new(options)
+	local ui=cleanupNew(options)
+	local elapsed=0
+	ui:_connect(RunService.Heartbeat,function(dt)
+		elapsed=elapsed+dt
+		if elapsed<15 then return end
+		elapsed=0
+		-- Cleanup external widget destruction without scanning on every frame.
+		for obj in pairs(ui.colors) do if not obj.Parent then ui.colors[obj]=nil end end
+	end)
+	return ui
+end
+local oldRaise=DockUI._raise
+function DockUI:_raise(panel)
+	if self.floatOrder>=1000 then
+		local all={}
+		for _,t in ipairs(self.tabs) do for _,p in ipairs(t.panels) do if p.side=="floating" and not p.destroyed then table.insert(all,p) end end end
+		table.sort(all,function(a,b) return a.frame.ZIndex<b.frame.ZIndex end)
+		for i,p in ipairs(all) do p.frame.ZIndex=12+i end
+		self.floatOrder=12+#all
+	end
+	oldRaise(self,panel)
+end
+local previousTile=Manager.Tile
+function Manager:Tile()
+	local count=0;local first
+	for _,id in ipairs(self.order) do
+		local w=self.windows[id]
+		if w and w.visible then count=count+1;first=first or w end
+	end
+	if count==0 then return true end
+	local viewport=first.root.AbsoluteSize
+	local columns=math.ceil(math.sqrt(count));local rows=math.ceil(count/columns)
+	if count>1 and (viewport.X/columns<348 or viewport.Y/rows<248) then return false,"Viewport too small for non-overlapping tiles" end
+	previousTile(self)
+	return true
+end
+
+-- Public API consolidation v1.0.0 ---------------------------------------------
+DockUI.VERSION="1.0.0"
+DockUI.LAYOUT_VERSION=3
+DockUI.WORKSPACE_VERSION=1
+function DockUI:GetVersion() return DockUI.VERSION end
+function DockUI:GetTab(name) return self.byTab[name] end
+function Tab:GetPanel(id) return self.byId[id] end
+function DockUI:GetPanel(id,tabName)
+	local tab=tabName==nil and self.home or self.byTab[tabName]
+	return tab and tab.byId[id] or nil
+end
+function DockUI:SetTitle(title)
+	self.title=tostring(title)
+	self.titleBar.Text=self.title;self.restore.Text=self.title
+	return self
+end
+function DockUI:SetWindowSize(width,height)
+	self.maximized=nil
+	self.requestedSize=Vector2.new(bounded(width,self.requestedSize.X,160,10000),bounded(height,self.requestedSize.Y,120,10000))
+	self:_fit(false);self:CheckpointLayout();return self
+end
+function DockUI:SetWindowPosition(x,y)
+	self.maximized=nil
+	self:_moveWindow(finite(x,self.main.Position.X.Offset),finite(y,self.main.Position.Y.Offset))
+	self:CheckpointLayout();return self
+end
+function DockUI:GetWindowRect()
+	return {x=self.main.Position.X.Offset,y=self.main.Position.Y.Offset,w=self.main.AbsoluteSize.X,h=self.main.AbsoluteSize.Y}
+end
+function DockUI:Destroy() self:Unload() end
+function Panel:SetTitle(title)
+	if self.destroyed then return false end
+	self.title=tostring(title);self.header.Text=self.title
+	local node=Tree.find(self.tab.tree,self.id)
+	local view=node and self.tab.views[node]
+	if view and view.buttons and view.buttons[self.id] then view.buttons[self.id].Text=self.title end
+	local rail=self.tab.railButtons[self];if rail then rail.Text=self.title end
+	return true
+end
+function DockUI:ResetHistory() if self.history then self:EnableHistory(self.history.limit) end;return self end
 
 return DockUI
