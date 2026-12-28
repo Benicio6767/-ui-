@@ -1,4 +1,4 @@
--- NExisUI v3.7.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.9.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -9383,6 +9383,7 @@ do
      {text="Minimize",icon="minus",callback=function() ui:SetVisible(false) end},
      {text="Center",icon="move",callback=function() ui:Center() end},
      {text="Lock layout",checked=function() return ui.locked==true end,onChange=function(v) ui:SetLocked(v) end},
+     {text="Visual priority",checked=function() return ui:IsVisualPriority() end,onChange=function(v) ui:SetVisualPriority(v) end},
      {separator=true},{text="Close window",icon="x",danger=true,callback=function() ui:Close() end}
     }
    end)
@@ -9391,6 +9392,960 @@ do
  end
  local caps=NExisUI.GetCapabilities
  function NExisUI:GetCapabilities() local c=caps(self);c.ContextMenuBindings=true;c.AdvancedColorEditor=true;return c end
+end
+
+-- v3.8.0: screen-layer priority and retained chart engine.
+do
+ NExisUI.VERSION="3.8.0"
+ local MAX_ORDER=2147483647
+ local function orderAbove(ui)
+  local high=math.max(math.floor(bounded(ui.priorityOrder,10000,100,MAX_ORDER)),math.min(MAX_ORDER,(ui.normalDisplayOrder or 0)+1))
+  local parent=ui.gui and ui.gui.Parent
+  if parent then
+   for _,obj in ipairs(parent:GetChildren()) do
+    if obj~=ui.gui and obj:IsA("ScreenGui") and obj:GetAttribute("NExisUIOwned")~=true then
+     high=math.max(high,math.min(MAX_ORDER,math.floor(finite(obj.DisplayOrder,0))+1))
+    end
+   end
+  end
+  return high
+ end
+ local refreshManager=Manager._refresh
+ function Manager:_refresh()
+  local normal,raised={},{}
+  for _,id in ipairs(self.order) do
+   local ui=self.windows[id]
+   if ui then table.insert(ui.visualPriority and raised or normal,id) end
+  end
+  for _,id in ipairs(raised) do table.insert(normal,id) end
+  self.order=normal
+  refreshManager(self)
+  local high=self.baseDisplayOrder+#self.order+1
+  for _,id in ipairs(raised) do high=math.max(high,orderAbove(self.windows[id])) end
+  for i,id in ipairs(raised) do self.windows[id].gui.DisplayOrder=math.min(MAX_ORDER,high+i-1) end
+ end
+ function NExisUI:RefreshVisualPriority()
+  if self.unloaded or not self.gui or not self.gui.Parent then return false end
+  if self.manager then self.manager:_refresh()
+  elseif self.visualPriority then self.gui.DisplayOrder=orderAbove(self)
+  elseif self.normalDisplayOrder~=nil then self.gui.DisplayOrder=self.normalDisplayOrder end
+  return true
+ end
+ local function updateButton(ui)
+  if not ui.priorityButton then return end
+  ui:_paint(ui.priorityButton,"BackgroundColor3",ui.visualPriority and "accent" or "field")
+  ui:_paint(ui.priorityButton,"TextColor3",ui.visualPriority and "ink" or "text")
+ end
+ local function disconnectWatch(ui)
+  for _,c in ipairs(ui.priorityConnections or {}) do c:Disconnect() end
+  ui.priorityConnections={}
+ end
+ local function watch(ui)
+  disconnectWatch(ui)
+  local parent=ui.gui.Parent;if not parent then return end
+  local function bind(signal,fn) if signal then table.insert(ui.priorityConnections,signal:Connect(fn)) end end
+  local function peer(obj)
+   if obj~=ui.gui and obj:IsA("ScreenGui") and obj:GetAttribute("NExisUIOwned")~=true then
+    bind(obj:GetPropertyChangedSignal("DisplayOrder"),function() if ui.visualPriority then ui:RefreshVisualPriority() end end)
+   end
+  end
+  for _,obj in ipairs(parent:GetChildren()) do peer(obj) end
+  bind(parent.ChildAdded,function(obj) peer(obj);if ui.visualPriority then ui:RefreshVisualPriority() end end)
+  bind(parent.ChildRemoved,function() if ui.visualPriority then watch(ui);ui:RefreshVisualPriority() end end)
+ end
+ function NExisUI:IsVisualPriority() return self.visualPriority==true end
+ function NExisUI:SetVisualPriority(enabled,order)
+  if self.unloaded or not self.gui or not self.gui.Parent then return false end
+  if order~=nil then
+   if not finite(order,nil) then return false end
+   self.priorityOrder=math.floor(bounded(order,10000,100,MAX_ORDER))
+  end
+  enabled=enabled==true
+  local changed=enabled~=(self.visualPriority==true)
+  if enabled and not self.visualPriority then
+   self.normalDisplayOrder=self.gui.DisplayOrder;self.visualPriority=true;watch(self)
+  elseif not enabled and self.visualPriority then
+   self.visualPriority=false;disconnectWatch(self)
+  else self.visualPriority=enabled end
+  if changed and enabled and self.manager then self.manager:Focus(self) else self:RefreshVisualPriority() end;updateButton(self)
+  self:Emit("window.priority",self.visualPriority,self.gui.DisplayOrder)
+  return true
+ end
+ function NExisUI:ToggleVisualPriority() return self:SetVisualPriority(not self:IsVisualPriority()) end
+ -- Layer priority only changes our ScreenGui. CoreGui and other game GUIs remain untouched.
+ local chrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome(...)
+  local result=chrome(self,...)
+  if self.priorityButton and self.priorityButton.Parent and self.appearance then
+   local y=self.appearance.header=="Profile" and 20 or 4
+   self.priorityButton.Position=UDim2.new(1,-170,0,y);self.priorityButton.Size=offset(32,30)
+   local x=self.titleBar.Position.X.Offset
+   self.titleBar.Size=UDim2.new(1,-174-x,0,self.appearance.header=="Profile" and 32 or 38)
+   self.profileSubtitle.Size=UDim2.new(1,-184-x,0,18)
+  end
+  return result
+ end
+ local new=NExisUI.new
+ function NExisUI.new(opts)
+  local ui=new(opts);opts=opts or {}
+  if ui.unloaded then return ui end
+  ui.priorityOrder=math.floor(bounded(opts.priorityOrder,10000,100,MAX_ORDER))
+  if opts.priorityButton~=false then
+   local b=ui:_button(ui.titleBar.Parent,"Visual priority",{Name="NExisUIVisualPriority",Size=offset(32,30)})
+   ui.priorityButton=b;ui:BindIcon(b,"panels-top-left",{only=true})
+   ui:Tooltip(b,"Visual priority: above supported game interface layers")
+   b.Activated:Connect(function() ui:ToggleVisualPriority() end)
+   ui:_applyChrome()
+  end
+  if opts.visualPriority==true then ui:SetVisualPriority(true) end
+  return ui
+ end
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup() disconnectWatch(self);return cleanup(self) end
+
+ -- Chart data is copied and bounded so rendering is independent of application mutations.
+ local Chart={};Chart.__index=Chart
+ local TYPES={"Bar","Line","Area","Step","Scatter","HorizontalBar","StackedBar","Histogram","Pie","Donut","Radar","Heatmap","Candlestick","Gauge"}
+ local typeNames={};for _,name in ipairs(TYPES) do typeNames[string.lower(name)]=name end
+ local COLORS={"accent","good",Color3.fromRGB(241,171,86),Color3.fromRGB(174,139,245),Color3.fromRGB(242,117,138),Color3.fromRGB(67,191,208),Color3.fromRGB(169,179,193),Color3.fromRGB(219,212,108)}
+ local function number(v,default) return math.clamp(finite(v,default),-1e12,1e12) end
+ local function normalized(data,cap)
+  local out={}
+  for i=math.max(1,#data-cap+1),#data do
+   local item=data[i];local p
+   if type(item)=="number" and finite(item,nil) then p={X=i,Y=number(item,0),Label=tostring(i)}
+   elseif type(item)=="table" then
+    local y=item.Y or item.y or item.Value or item.value or item.Close or item.close or item[2] or item[1]
+    if finite(y,nil) then
+     local x=item.X or item.x or (type(item[1])=="number" and item[2]~=nil and item[1]) or i
+     p={X=number(x,i),Y=number(y,0),Label=tostring(item.Label or item.label or (type(item[1])=="string" and item[1]) or i):sub(1,80),
+      Open=number(item.Open or item.open,y),High=number(item.High or item.high,y),Low=number(item.Low or item.low,y),Close=number(item.Close or item.close,y),Color=item.Color or item.color}
+     p.High=math.max(p.High,p.Open,p.Close);p.Low=math.min(p.Low,p.Open,p.Close)
+    end
+   end
+   if p then table.insert(out,p) end
+  end
+  return out
+ end
+ local function seriesData(source,cap)
+  local out={}
+  for i,s in ipairs(source or {}) do
+   if i>8 then break end
+   if type(s)=="table" then
+    local data=s.Data or s.data or s.Values or s.values or {}
+    if type(data)=="table" then table.insert(out,{Name=tostring(s.Name or s.name or ("Series "..i)):sub(1,80),Color=s.Color or s.color or COLORS[i],Data=normalized(data,cap),Visible=s.Visible~=false}) end
+   end
+  end
+  return out
+ end
+ local function cloneSeries(source)
+  local out={};for i,s in ipairs(source) do local c=copyDict(s);c.Data={};for j,p in ipairs(s.Data) do c.Data[j]=copyDict(p) end;out[i]=c end;return out
+ end
+ local function fmt(n)
+  if math.abs(n)>=100000 or (n~=0 and math.abs(n)<.001) then return string.format("%.2g",n) end
+  return string.format("%.3g",n)
+ end
+ local function resolveType(ui,name)
+  if type(name)~="string" then return nil end
+  return typeNames[string.lower(name)] or (ui.chartTypes and ui.chartTypes[name] and name)
+ end
+ function NExisUI:GetChartTypes()
+  local out={table.unpack(TYPES)};local custom={}
+  for name in pairs(self.chartTypes or {}) do table.insert(custom,name) end;table.sort(custom)
+  for _,name in ipairs(custom) do table.insert(out,name) end;return out
+ end
+ function NExisUI:RegisterChartType(name,renderer)
+  if type(name)~="string" or not name:match("^[%w_%-]+$") or #name>48 or type(renderer)~="function" or typeNames[string.lower(name)] then return false,"Invalid or built-in chart type" end
+  self.chartTypes=self.chartTypes or {};self.chartTypes[name]=renderer;return true
+ end
+ local function bounds(chart,series,kind)
+  local min,max=math.huge,-math.huge;local xmin,xmax=math.huge,-math.huge;local count=0
+  for _,s in ipairs(series) do
+   count=math.max(count,#s.Data)
+   for _,p in ipairs(s.Data) do
+    min=math.min(min,kind=="Candlestick" and p.Low or p.Y);max=math.max(max,kind=="Candlestick" and p.High or p.Y)
+    xmin=math.min(xmin,p.X);xmax=math.max(xmax,p.X)
+   end
+  end
+  if min==math.huge then min,max,xmin,xmax=0,1,0,1 end
+  if kind=="StackedBar" then
+   for i=1,count do
+    local pos,neg=0,0;for _,s in ipairs(series) do local p=s.Data[i];if p then if p.Y>=0 then pos=pos+p.Y else neg=neg+p.Y end end end
+    min=math.min(min,neg);max=math.max(max,pos)
+   end
+  end
+  if kind=="Bar" or kind=="HorizontalBar" or kind=="StackedBar" or kind=="Area" or kind=="Gauge" or kind=="Radar" then min=math.min(min,0);max=math.max(max,0) end
+  min=number(chart.Options.Min or chart.Options.min,min);max=number(chart.Options.Max or chart.Options.max,max)
+  if max<=min then max=min+math.max(1,math.abs(min)*.01) end
+  xmin=number(chart.Options.XMin,xmin);xmax=number(chart.Options.XMax,xmax)
+  if xmax<=xmin then xmin=xmin-.5;xmax=xmax+.5 end
+  return min,max,xmin,xmax,count
+ end
+ local function label(ctx,x,y,w,text,color,align)
+  if w<=0 then return end
+  ctx.Draw:Text(x,y,tostring(text),{Width=w,Height=14,TextSize=11,Color=color or "muted",Align=align or Enum.TextXAlignment.Left})
+ end
+ local function rect(ctx,x,y,w,h,color,opacity)
+  -- Clip before submitting native shape geometry so fixed ranges remain safe.
+  local p=ctx.Plot;local x2,y2=math.min(x+w,p.Right),math.min(y+h,p.Bottom)
+  x=math.max(x,p.Left);y=math.max(y,p.Top)
+  if x2>x and y2>y then ctx.Draw:RectFilled(x,y,x2-x,y2-y,{Color=color,Opacity=opacity or 1}) end
+ end
+ local function hit(ctx,x,y,w,h,s,p,i)
+  ctx:AddHit(x,y,w,h,{Series=s.Name,Point=copyDict(p),Index=i,Value=p.Y,Label=p.Label})
+ end
+ local function colorOf(ctx,s,i) return s.Color or COLORS[(i-1)%#COLORS+1] end
+ local function axes(ctx,kind)
+  local p=ctx.Plot;local opt=ctx.Options
+  if opt.Axes==false and opt.Grid==false then return end
+  local horizontal=kind=="HorizontalBar";local ticks=4
+  for i=0,ticks do
+   local x=p.Left+p.Width*i/ticks;local y=p.Bottom-p.Height*i/ticks
+   if horizontal then
+    if opt.Grid~=false then ctx.Draw:Line(x,p.Top,x,p.Bottom,{Color="border",Opacity=.65}) end
+    if opt.Axes~=false then label(ctx,math.max(p.Left,x-18),p.Bottom+3,36,fmt(ctx.Min+(ctx.Max-ctx.Min)*i/ticks),"muted",Enum.TextXAlignment.Center) end
+   else
+    if opt.Grid~=false then ctx.Draw:Line(p.Left,y,p.Right,y,{Color="border",Opacity=.65}) end
+    if opt.Axes~=false then label(ctx,1,y-7,p.Left-5,fmt(ctx.Min+(ctx.Max-ctx.Min)*i/ticks),"muted",Enum.TextXAlignment.Right) end
+   end
+  end
+  if opt.Axes~=false then
+   ctx.Draw:Line(p.Left,p.Top,p.Left,p.Bottom,{Color="border"});ctx.Draw:Line(p.Left,p.Bottom,p.Right,p.Bottom,{Color="border"})
+   if not horizontal then
+    local first=ctx.Series[1] and ctx.Series[1].Data or {}
+    if #first>0 then
+     local a=first[1].Label;local z=first[#first].Label
+     label(ctx,p.Left,p.Bottom+3,p.Width*.48,a);label(ctx,p.Left+p.Width*.52,p.Bottom+3,p.Width*.48,z,"muted",Enum.TextXAlignment.Right)
+    end
+   end
+  end
+ end
+ local function continuous(ctx,kind)
+  axes(ctx,kind)
+  local p=ctx.Plot
+  for si,s in ipairs(ctx.Series) do
+   local points={};local col=colorOf(ctx,s,si)
+   for i,v in ipairs(s.Data) do
+    local x,y=ctx:X(v.X),ctx:Y(v.Y)
+    points[i]={x,y}
+    if kind=="Scatter" or ctx.Options.Points==true or #s.Data==1 then ctx.Draw:CircleFilled(x,y,math.min(4,math.max(1,p.Width/40)),{Color=col}) end
+    hit(ctx,x-6,y-6,12,12,s,v,i)
+   end
+   if kind=="Area" then
+    local base=ctx:Y(0)
+    -- Bounded, reusable vertical strips interpolate the polyline; no pixel textures.
+    local maxStrips=math.min(96,math.max(2,math.floor(p.Width/3)))
+    for i=1,#points-1 do
+     local a,b=points[i],points[i+1];local dx=b[1]-a[1]
+     if dx>0 then
+      local steps=math.max(1,math.floor(maxStrips/math.max(1,#points-1)))
+      for j=0,steps-1 do local t=(j+.5)/steps;local y=a[2]+(b[2]-a[2])*t;rect(ctx,a[1]+dx*j/steps,math.min(y,base),dx/steps+.25,math.abs(base-y),col,.22) end
+     end
+    end
+   end
+   if kind~="Scatter" then
+    for i=1,#points-1 do
+     local a,b=points[i],points[i+1]
+     if kind=="Step" then ctx.Draw:Line(a[1],a[2],b[1],a[2],{Color=col,Thickness=2});ctx.Draw:Line(b[1],a[2],b[1],b[2],{Color=col,Thickness=2})
+     else ctx.Draw:Line(a[1],a[2],b[1],b[2],{Color=col,Thickness=2}) end
+    end
+   end
+  end
+ end
+ local function bars(ctx,kind)
+  axes(ctx,kind);local p=ctx.Plot;local n=math.max(1,ctx.Count);local m=math.max(1,#ctx.Series)
+  local pos,neg={},{}
+  for si,s in ipairs(ctx.Series) do
+   local col=colorOf(ctx,s,si)
+   for i,v in ipairs(s.Data) do
+    if kind=="HorizontalBar" then
+     local slot=p.Height/n;local h=slot*.84/m;local y=p.Top+(i-1)*slot+slot*.08+(si-1)*h
+     local x0=p.Left+math.clamp((0-ctx.Min)/(ctx.Max-ctx.Min),0,1)*p.Width
+     local x=p.Left+math.clamp((v.Y-ctx.Min)/(ctx.Max-ctx.Min),0,1)*p.Width
+     rect(ctx,math.min(x,x0),y,math.abs(x-x0),math.max(1,h-1),col);hit(ctx,math.min(x,x0),y,math.max(3,math.abs(x-x0)),h,s,v,i)
+     if si==1 and ctx.Options.Axes~=false and slot>=14 then label(ctx,0,y,p.Left-4,v.Label,"muted",Enum.TextXAlignment.Right) end
+    else
+     local slot=p.Width/n;local width=slot*.84/(kind=="StackedBar" and 1 or m)
+     local x=p.Left+(i-1)*slot+slot*.08+(kind=="StackedBar" and 0 or (si-1)*width)
+     local base=0
+     if kind=="StackedBar" then
+      local arr=v.Y>=0 and pos or neg;base=arr[i] or 0;arr[i]=base+v.Y
+     end
+     local y0,y=ctx:Y(base),ctx:Y(base+v.Y)
+     rect(ctx,x,math.min(y,y0),math.max(1,width-1),math.abs(y0-y),col);hit(ctx,x,math.min(y,y0),math.max(2,width),math.max(3,math.abs(y0-y)),s,v,i)
+    end
+   end
+  end
+ end
+ local function histogram(ctx)
+  axes(ctx,"Bar")
+  local p=ctx.Plot;local s=ctx.Series[1];if not s then return end
+  local n=math.max(1,#s.Data);local width=p.Width/n
+  for i,v in ipairs(s.Data) do
+   local y=ctx:Y(v.Y);local x=p.Left+(i-1)*width
+   rect(ctx,x,y,math.max(1,width-1),ctx:Y(0)-y,s.Color);hit(ctx,x,y,width,math.max(3,ctx:Y(0)-y),s,v,i)
+  end
+ end
+ local function candlestick(ctx)
+  axes(ctx,"Candlestick");local s=ctx.Series[1];if not s then return end
+  local p=ctx.Plot;local w=p.Width/math.max(1,#s.Data)
+  for i,v in ipairs(s.Data) do
+   local x=p.Left+(i-.5)*w;local col=v.Close>=v.Open and "good" or Color3.fromRGB(229,107,115)
+   ctx.Draw:Line(x,ctx:Y(v.High),x,ctx:Y(v.Low),{Color=col,Thickness=1})
+   local a,b=ctx:Y(v.Open),ctx:Y(v.Close);rect(ctx,x-w*.3,math.min(a,b),w*.6,math.max(1,math.abs(a-b)),col)
+   hit(ctx,x-w*.5,math.min(ctx:Y(v.High),ctx:Y(v.Low)),w,math.max(3,math.abs(ctx:Y(v.High)-ctx:Y(v.Low))),s,v,i)
+  end
+ end
+ local function rasterPie(ctx,donut)
+  local p=ctx.Plot;local s=ctx.Series[1];if not s then return end
+  local entries,total={},0
+  for i,v in ipairs(s.Data) do if i<=24 and v.Y>0 then total=total+v.Y;table.insert(entries,{Point=v,Stop=total,Color=v.Color or COLORS[(i-1)%#COLORS+1],Index=i}) end end
+  if total<=0 then return end
+  for _,e in ipairs(entries) do e.Stop=e.Stop/total end
+  local cx,cy=p.Left+p.Width*.5,p.Top+p.Height*.5;local r=math.max(1,math.min(p.Width,p.Height)*.45)
+  local steps=math.min(48,math.max(10,math.ceil(r*2)));local step=2*r/steps
+  -- Scanline runs: bounded number of rectangles, no per-pixel instances.
+  for iy=0,steps-1 do
+   local yy=-r+(iy+.5)*step;local prev,start=nil,0
+   for ix=0,steps do
+    local xx=-r+(ix+.5)*step;local e
+    local d=xx*xx+yy*yy
+    if ix<steps and d<=r*r and (not donut or d>=r*r*.36) then
+     local angle=((math.atan2 or math.atan)(yy,xx)/(2*math.pi)+.25)%1
+     for _,part in ipairs(entries) do if angle<=part.Stop then e=part;break end end
+    end
+    if e~=prev then
+     if prev then rect(ctx,cx-r+start*step,cy-r+iy*step,(ix-start)*step+.2,step+.2,prev.Color) end
+     start=ix;prev=e
+    end
+   end
+  end
+  if donut then label(ctx,cx-r*.55,cy-7,r*1.1,fmt(total),"text",Enum.TextXAlignment.Center) end
+  ctx.Radial={X=cx,Y=cy,R=r,Inner=donut and r*.6 or 0,Entries=entries,Series=s}
+ end
+ local function radar(ctx)
+  local p=ctx.Plot;local n=math.min(16,ctx.Count);if n<3 then return end
+  local cx,cy=p.Left+p.Width*.5,p.Top+p.Height*.5;local r=math.min(p.Width,p.Height)*.36
+  local function at(i,f) local a=(i-1)*2*math.pi/n-math.pi/2;return cx+math.cos(a)*r*f,cy+math.sin(a)*r*f end
+  for j=1,4 do local points={};for i=1,n do local x,y=at(i,j/4);points[i]=Vector2.new(x,y) end;ctx.Draw:Polyline(points,{Color="border"},true) end
+  for i=1,n do local x,y=at(i,1);ctx.Draw:Line(cx,cy,x,y,{Color="border"}) end
+  for si,s in ipairs(ctx.Series) do
+   local points={};for i=1,n do local v=s.Data[i];if not v then break end;local f=math.clamp((v.Y-ctx.Min)/(ctx.Max-ctx.Min),0,1);local x,y=at(i,f);points[i]=Vector2.new(x,y);ctx.Draw:CircleFilled(x,y,3,{Color=colorOf(ctx,s,si)});hit(ctx,x-6,y-6,12,12,s,v,i) end
+   if #points>1 then ctx.Draw:Polyline(points,{Color=colorOf(ctx,s,si),Thickness=2},#points==n) end
+  end
+ end
+ local function heatmap(ctx)
+  local p=ctx.Plot;local m=math.max(1,#ctx.Series);local n=math.max(1,ctx.Count)
+  for si,s in ipairs(ctx.Series) do for i,v in ipairs(s.Data) do
+   local x,y=p.Left+(i-1)*p.Width/n,p.Top+(si-1)*p.Height/m
+   local amount=math.clamp((v.Y-ctx.Min)/(ctx.Max-ctx.Min),0,1)
+   local col=Color3.new(.10+.8*amount,.20+.32*amount,.40+.02*amount)
+   rect(ctx,x,y,math.max(1,p.Width/n-2),math.max(1,p.Height/m-2),col)
+   hit(ctx,x,y,p.Width/n,p.Height/m,s,v,i)
+  end end
+ end
+ local function gauge(ctx)
+  local s=ctx.Series[1];local v=s and s.Data[#s.Data];if not v then return end
+  local p=ctx.Plot;local cx,cy=p.Left+p.Width*.5,p.Top+p.Height*.7;local r=math.min(p.Width*.43,p.Height*.58)
+  local progress=math.clamp((v.Y-ctx.Min)/(ctx.Max-ctx.Min),0,1)
+  for i=0,47 do
+   local a,b=math.pi+i*math.pi/48,math.pi+(i+1)*math.pi/48
+   ctx.Draw:Line(cx+math.cos(a)*r,cy+math.sin(a)*r,cx+math.cos(b)*r,cy+math.sin(b)*r,{Color=(i+.5)/48<=progress and s.Color or "border",Thickness=math.max(3,r*.18)})
+  end
+  label(ctx,cx-r*.6,cy-22,r*1.2,fmt(v.Y),"text",Enum.TextXAlignment.Center)
+  hit(ctx,cx-r,cy-r,r*2,r,s,v,#s.Data)
+ end
+ local function histogramSeries(chart,series)
+  local s=series[1];if not s or #s.Data==0 then return series end
+  local lo,hi=math.huge,-math.huge;for _,v in ipairs(s.Data) do lo=math.min(lo,v.Y);hi=math.max(hi,v.Y) end
+  local count=math.floor(bounded(chart.Options.Bins,10,2,32));local span=hi-lo;if span<=0 then span=1 end
+  local step=span/count;local result={Name=s.Name,Color=s.Color,Data={},Visible=true}
+  for i=1,count do local a=lo+(i-1)*step;result.Data[i]={X=i,Y=0,Label=fmt(a).." – "..fmt(a+step)} end
+  for _,v in ipairs(s.Data) do local i=math.clamp(math.floor((v.Y-lo)/step)+1,1,count);result.Data[i].Y=result.Data[i].Y+1 end
+  return {result}
+ end
+ function Chart:Refresh()
+  if self.destroyed or not self.Frame.Parent or self.rendering then return false end
+  self.rendering=true;self.Hits={};self.Radial=nil
+  local w,h=self.Frame.AbsoluteSize.X,self.Frame.AbsoluteSize.Y
+  if w<=1 or h<=1 then self.rendering=false;return false end
+  local kind=self.Type;local series={}
+  for _,s in ipairs(self.Series) do if s.Visible then table.insert(series,s) end end
+  if kind=="Histogram" then series=histogramSeries(self,series) end
+  local lo,hi,xlo,xhi,count=bounds(self,series,kind);if kind=="Histogram" then lo=0;hi=math.max(1,hi) end
+  -- Bound native primitives while keeping full source data and global ranges.
+  -- Downsample each series on a uniform index grid; equal-length series remain aligned.
+  local budget=kind=="Area" and 300 or kind=="Step" and 500 or kind=="Line" and 800 or 1200
+  local per=math.max(2,math.floor(budget/math.max(1,#series)))
+  if not self.Renderer and not (self.ui.chartTypes and self.ui.chartTypes[kind]) and count>per and kind~="Pie" and kind~="Donut" and kind~="Gauge" then
+   local sampled={};local longest=0
+   for _,s in ipairs(series) do
+    local t=copyDict(s);t.Data={};local n=#s.Data
+    if n<=per then t.Data=s.Data else
+     for i=1,per do t.Data[i]=s.Data[1+math.floor((i-1)*(n-1)/(per-1))] end
+    end
+    longest=math.max(longest,#t.Data);table.insert(sampled,t)
+   end
+   series=sampled;count=longest
+  end
+  self.Bounds={Min=lo,Max=hi,XMin=xlo,XMax=xhi,Count=count}
+  local radial=kind=="Pie" or kind=="Donut" or kind=="Radar" or kind=="Gauge" or kind=="Heatmap"
+  local appearance=self.ui.appearance or {}
+  local safe=math.max(5,uxInset(appearance.controlRadius or 0,appearance.borderWidth or 1))
+  safe=math.min(safe,math.max(1,math.floor(math.min(w,h)/6)))
+  local left=radial and safe or math.min(kind=="HorizontalBar" and 75 or 42,math.floor(w*.28))
+  local showLegend=self.Options.Legend~=false and h>=90 and w>=100
+  local top=math.min(showLegend and math.max(34,safe+26) or safe+16,math.floor(h*.42))
+  local bottom=math.max(top+1,h-(radial and safe or math.max(safe,math.min(21,math.floor(h*.18)))))
+  local right=math.max(left+1,w-math.max(9,safe))
+  self.Readout.Position=offset(safe,showLegend and safe+13 or safe);self.Readout.Size=size(-2*safe,14)
+  local p={Left=left,Top=top,Right=right,Bottom=bottom,Width=math.max(1,right-left),Height=math.max(1,bottom-top)}
+  local ctx={Chart=self,Draw=self.Draw,Series=series,Options=self.Options,Plot=p,Width=w,Height=h,Min=lo,Max=hi,XMin=xlo,XMax=xhi,Count=count}
+  function ctx:X(x) return p.Left+math.clamp((x-xlo)/(xhi-xlo),0,1)*p.Width end
+  function ctx:Y(y) return p.Bottom-math.clamp((y-lo)/(hi-lo),0,1)*p.Height end
+  function ctx:AddHit(x,y,ww,hh,data) if #self.Chart.Hits<2048 then table.insert(self.Chart.Hits,{X=x,Y=y,W=ww,H=hh,Data=data}) end end
+  local function render()
+   self.Draw:Begin()
+   if self.Renderer then self.Renderer(ctx)
+   elseif self.ui.chartTypes and self.ui.chartTypes[kind] then self.ui.chartTypes[kind](ctx)
+   elseif #series==0 or count==0 then label(ctx,p.Left,p.Top+6,p.Width,"No data","muted",Enum.TextXAlignment.Center)
+   elseif kind=="Line" or kind=="Area" or kind=="Step" or kind=="Scatter" then continuous(ctx,kind)
+   elseif kind=="Bar" or kind=="StackedBar" or kind=="HorizontalBar" then bars(ctx,kind)
+   elseif kind=="Histogram" then histogram(ctx)
+   elseif kind=="Candlestick" then candlestick(ctx)
+   elseif kind=="Pie" or kind=="Donut" then rasterPie(ctx,kind=="Donut")
+   elseif kind=="Radar" then radar(ctx)
+   elseif kind=="Heatmap" then heatmap(ctx)
+   elseif kind=="Gauge" then gauge(ctx) end
+   self.Radial=ctx.Radial
+   -- Compact, bounded legend. Detailed name/value readout comes from hover or selection.
+   if showLegend then
+    local legend=series
+    if ctx.Radial then
+     legend={};for _,part in ipairs(ctx.Radial.Entries) do table.insert(legend,{Name=part.Point.Label,Color=part.Color}) end
+    end
+    local available=math.max(1,math.floor((w-2*safe)/90));local countLegend=math.min(#legend,available)
+    for i=1,countLegend do local x=safe+(i-1)*(w-2*safe)/countLegend;self.Draw:RectFilled(x,safe+3,7,7,{Color=legend[i].Color});label(ctx,x+11,safe-1,(w-2*safe)/countLegend-14,legend[i].Name) end
+   end
+   self.Draw:End()
+  end
+  local ok,err=pcall(render)
+  if not ok then self.Draw:Clear();self.Hits={};self.Radial=nil;self.Readout.Text="Chart render error";warn("[NExisUI chart] "..tostring(err)) else self.Readout.Text="" end
+  self.rendering=false;return ok,err
+ end
+ function Chart:GetBounds() return copyDict(self.Bounds) end
+ function Chart:GetSeries() return cloneSeries(self.Series) end
+ function Chart:SetSeries(series)
+  if self.destroyed or type(series)~="table" then return false end
+  self.Series=seriesData(series,self.Capacity);self:Refresh();return self
+ end
+ function Chart:SetData(data) return self:SetSeries({{Name=self.Options.Name or "Values",Color=self.Options.Color or "accent",Data=data}}) end
+ function Chart:SetType(kind)
+  local name=resolveType(self.ui,kind);if not name then return false,"Unknown chart type" end
+  self.Type=name;self.Renderer=nil;self:Refresh();return self
+ end
+ function Chart:SetRenderer(renderer)
+  if renderer~=nil and type(renderer)~="function" then return false end
+  self.Renderer=renderer;self:Refresh();return self
+ end
+ function Chart:SetOptions(values)
+  if type(values)~="table" then return false end;for k,v in pairs(values) do self.Options[k]=v end
+  if values.Type then local kind=resolveType(self.ui,values.Type);if kind then self.Type=kind end end
+  self:Refresh();return self
+ end
+ function Chart:SetSeriesVisible(index,visible)
+  local s=self.Series[index];if not s then return false end;s.Visible=visible~=false;self:Refresh();return true
+ end
+ function Chart:Push(value,seriesIndex)
+  if self.destroyed then return self end
+  local index=math.floor(bounded(seriesIndex,1,1,8))
+  while #self.Series<index do local i=#self.Series+1;self.Series[i]={Name="Series "..i,Color=COLORS[i],Visible=true,Data={}} end
+  local s=self.Series[index];local last=s.Data[#s.Data];local p=normalized({value},1)[1]
+  if p then
+   if type(value)=="number" or (type(value)=="table" and value.X==nil and value.x==nil and not (type(value[1])=="number" and value[2]~=nil)) then
+    p.X=last and last.X+1 or 1
+    if type(value)=="number" or (value.Label==nil and value.label==nil and type(value[1])~="string") then p.Label=tostring(p.X) end
+   end
+   table.insert(s.Data,p);if #s.Data>self.Capacity then table.remove(s.Data,1) end;self:Refresh()
+  end
+  return self
+ end
+ function Chart:Clear() for _,s in ipairs(self.Series) do table.clear(s.Data) end;self:Refresh();return self end
+ function Chart:HitTest(x,y)
+  if self.Radial then
+   local a=self.Radial;local dx,dy=x-a.X,y-a.Y;local d=math.sqrt(dx*dx+dy*dy)
+   if d>=a.Inner and d<=a.R then
+    local angle=((math.atan2 or math.atan)(dy,dx)/(2*math.pi)+.25)%1
+    for _,e in ipairs(a.Entries) do if angle<=e.Stop then return {Series=a.Series.Name,Point=copyDict(e.Point),Index=e.Index,Value=e.Point.Y,Label=e.Point.Label} end end
+   end
+  end
+  local best,dist
+  for _,r in ipairs(self.Hits) do
+   if x>=r.X and y>=r.Y and x<=r.X+r.W and y<=r.Y+r.H then
+    local d=(x-r.X-r.W/2)^2+(y-r.Y-r.H/2)^2
+    if not dist or d<dist then best,dist=r.Data,d end
+   end
+  end
+  return best
+ end
+ function Chart:Destroy()
+  if self.destroyed then return end;self.destroyed=true
+  if self.Draw and not self.Draw.destroyed then self.Draw:Destroy() end
+  if self.Row and self.Row.Parent then discard(self.ui,self.Row)
+  elseif self.Frame and self.Frame.Parent then discard(self.ui,self.Frame) end
+ end
+ local function createChart(ui,parent,options,row)
+  assert(not ui.unloaded and parent and parent:IsA("GuiObject") and (parent==ui.root or parent:IsDescendantOf(ui.root)),"Invalid chart parent")
+  options=copyDict(options)
+  local frame=ui:_frame(parent,{Name="NExisUIChart",Position=options.Position or offset(0,0),Size=options.Size or UDim2.fromScale(1,1),Active=true,ClipsDescendants=true},"field");ui:_stroke(frame)
+  local chart=setmetatable({ui=ui,Row=row,Frame=frame,Options=options,Capacity=math.floor(bounded(options.Capacity,96,2,200)),Type=resolveType(ui,options.Type or options.type) or "Line",Series={},Hits={},Bounds={}},Chart)
+  chart.Draw=ui:CreateDrawList(frame,{Limit=2048,Clip=true,ZIndex=4})
+  chart.Readout=ui:_text(frame,"",{Position=UDim2.new(0,5,0,15),Size=size(-10,16),TextSize=11,ZIndex=6},"text")
+  frame.Destroying:Connect(function() chart.destroyed=true end)
+  frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() chart:Refresh() end)
+  local function selectAt(x,y,commit)
+   local at=Vector2.new(x,y)-frame.AbsolutePosition;local value=chart:HitTest(at.X,at.Y)
+   chart.Readout.Text=value and (tostring(value.Label or "").."  |  "..tostring(value.Series or "")..": "..fmt(finite(value.Value,0))) or ""
+   if commit and value then call(options.OnSelect,value,chart) end
+  end
+  if frame.MouseMoved then frame.MouseMoved:Connect(function(x,y) selectAt(x,y,false) end) end
+  frame.MouseLeave:Connect(function() chart.Readout.Text="" end)
+  frame.InputBegan:Connect(function(input) if starts(input) then local at=pointer(input);selectAt(at.X,at.Y,true) end end)
+  if options.ContextMenu then ui:BindContextMenu(frame,function(ctx)
+   local at=(ctx.Position or frame.AbsolutePosition)-frame.AbsolutePosition
+   local point=chart:HitTest(at.X,at.Y);ctx.Data=point
+   if type(options.ContextMenu)=="function" then return options.ContextMenu(point,chart,ctx) end;return options.ContextMenu
+  end) end
+  if options.Renderer then chart.Renderer=options.Renderer end
+  if options.Series then chart:SetSeries(options.Series) else chart:SetData(options.Data or {}) end
+  return chart
+ end
+ function NExisUI:CreateChart(parent,options) return createChart(self,parent,options) end
+ function Panel:Chart(title,options)
+  options=copyDict(options)
+  if title and title~="" then self:Label(title) end
+  local row=self:_row(math.floor(bounded(options.Height or options.height,180,60,1200)))
+  return createChart(self.ui,row,options,row)
+ end
+ function NExisUI.ComponentContext:Chart(options,parent)
+  parent=parent or self.root
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"Chart parent outside component")
+  local chart=self.ui:CreateChart(parent,options);self:OnCleanup(function() chart:Destroy() end);return chart
+ end
+ -- Existing Graph is kept as a lightweight history widget. A requested type opts in to the chart engine.
+ local oldGraph=Panel.Graph
+ function Panel:Graph(title,capacity,options)
+  options=options or {}
+  if options.Type or options.type or options.Renderer then
+   local cfg=copyDict(options);cfg.Capacity=capacity or cfg.Capacity;return self:Chart(title,cfg)
+  end
+  return oldGraph(self,title,capacity,options)
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.VisualPriority=true;c.ChartEngine=true;c.CustomChartTypes=true;return c end
+end
+
+-- v3.9.0: local runtime tools and interruptible, frame-rate independent scrolling.
+do
+ NExisUI.VERSION="3.9.0"
+ local function safe(fn)
+  local ok,value=pcall(fn);if ok then return value end
+ end
+ local function service(name) return safe(function() return game:GetService(name) end) end
+ local function num(fn) return finite(safe(fn),nil) end
+ local function display(v) if v==nil or v=="" then return "Unavailable" end;return tostring(v) end
+ local function metric(v,unit,precision)
+  return v==nil and "Unavailable" or string.format("%."..(precision or 0).."f",v)..(unit or "")
+ end
+ local function shown(obj)
+  local p=obj
+  while p do
+   if p:IsA("GuiObject") and p.Visible==false then return false end
+   if p:IsA("ScreenGui") and p.Enabled==false then return false end
+   p=p.Parent
+  end
+  return obj.Parent~=nil
+ end
+ local function same(a,b) return a and b and math.abs(a.X-b.X)<.01 and math.abs(a.Y-b.Y)<.01 end
+ local function clampScroll(s,p)
+  local viewport=s.AbsoluteWindowSize or s.AbsoluteSize
+  local canvas=s.AbsoluteCanvasSize or Vector2.new(s.CanvasSize.X.Scale*viewport.X+s.CanvasSize.X.Offset,s.CanvasSize.Y.Scale*viewport.Y+s.CanvasSize.Y.Offset)
+  return Vector2.new(math.clamp(p.X,0,math.max(0,canvas.X-viewport.X)),math.clamp(p.Y,0,math.max(0,canvas.Y-viewport.Y)))
+ end
+ local function scrollOpts(ui)
+  if not ui.smoothScrollOptions then ui.smoothScrollOptions={Enabled=true,Response=15,WheelWindow=.12} end
+  return ui.smoothScrollOptions
+ end
+ local function writeScroll(s,state,value)
+  state.rendered=value
+  if not same(s.CanvasPosition,value) then state.writing=true;s.CanvasPosition=value;state.writing=false end
+ end
+ function NExisUI:_stepSmoothScroll(dt)
+  local active=false;local cfg=scrollOpts(self)
+  for s,state in pairs(self.smoothScrolls or {}) do
+   if state.target then
+    if not s.Parent or not shown(s) or s.ScrollingEnabled==false or not cfg.Enabled then state.target=nil
+    else
+     local p=s.CanvasPosition;local goal=clampScroll(s,state.target);state.target=goal
+     local a=1-math.exp(-cfg.Response*math.max(0,finite(dt,0)))
+     local nextPos=Vector2.new(p.X+(goal.X-p.X)*a,p.Y+(goal.Y-p.Y)*a)
+     if (goal-nextPos).Magnitude<=.5 then nextPos=goal;state.target=nil else active=true end
+     writeScroll(s,state,nextPos)
+    end
+   end
+  end
+  if not active and self.smoothScrollClock then self.smoothScrollClock:Disconnect();self.smoothScrollClock=nil end
+ end
+ local function wake(ui)
+  if not ui.smoothScrollClock and not ui.unloaded then
+   ui.smoothScrollClock=RunService.Heartbeat:Connect(function(dt) ui:_stepSmoothScroll(dt) end)
+  end
+ end
+ function NExisUI:GetSmoothScrollOptions() return copyDict(scrollOpts(self)) end
+ function NExisUI:SetSmoothScrollOptions(patch)
+  patch=patch or {};local cfg=scrollOpts(self)
+  if patch.Enabled~=nil then cfg.Enabled=patch.Enabled==true end
+  cfg.Response=bounded(patch.Response,cfg.Response,3,40)
+  cfg.WheelWindow=bounded(patch.WheelWindow,cfg.WheelWindow,.04,.25)
+  if not cfg.Enabled then
+   for s,state in pairs(self.smoothScrolls or {}) do if state.target and s.Parent then writeScroll(s,state,clampScroll(s,state.target)) end;state.target=nil;state.wheelAt=nil;state.external=nil end
+   if self.smoothScrollClock then self.smoothScrollClock:Disconnect();self.smoothScrollClock=nil end
+  end
+  return self:GetSmoothScrollOptions()
+ end
+ function NExisUI:SetSmoothScroll(enabled) return self:SetSmoothScrollOptions({Enabled=enabled}) end
+ function NExisUI:ScrollTo(scroll,position,animate)
+  local state=self.smoothScrolls and self.smoothScrolls[scroll]
+  if not state or not scroll.Parent or typeof(position)~="Vector2" or not finite(position.X,nil) or not finite(position.Y,nil) then return false end
+  state.wheelAt=nil;state.external=nil
+  local target=clampScroll(scroll,position)
+  if animate~=false and scrollOpts(self).Enabled and shown(scroll) then state.target=target;wake(self)
+  else state.target=nil;writeScroll(scroll,state,target) end
+  return true
+ end
+ local function cancelScroll(state,s)
+  state.target=nil;state.wheelAt=nil;state.external=nil;state.rendered=s.CanvasPosition
+ end
+ function NExisUI:_registerSmoothScroll(scroll)
+  if not self.smoothScrolls then
+   self.smoothScrolls={}
+   self:_connect(UIS.InputChanged,function(input)
+    if input.UserInputType~=Enum.UserInputType.MouseWheel or not scrollOpts(self).Enabled then return end
+    local hit
+    local objects=safe(function()
+     local p=UIS:GetMouseLocation()
+     return self.gui.Parent:GetGuiObjectsAtPosition(p.X,p.Y)
+    end)
+    if type(objects)=="table" then
+     for _,obj in ipairs(objects) do
+      local p=obj
+      while p and p~=self.gui do
+       if self.smoothScrolls[p] and shown(p) and p.ScrollingEnabled~=false then hit=p;break end
+       p=p.Parent
+      end
+      if hit then break end
+     end
+    end
+    if not hit then
+    for s,state in pairs(self.smoothScrolls) do
+     if state.hover and shown(s) and s.ScrollingEnabled~=false and (not hit or s:IsDescendantOf(hit)) then hit=s end
+    end
+    end
+    if not hit then return end
+    -- Native scrolling stays authoritative; only its wheel displacement is eased.
+    local state=self.smoothScrolls[hit];local now=os.clock();state.wheelAt=now;state.hover=true
+    local e=state.external;state.external=nil
+    if e and now-e.at<=.045 and same(hit.CanvasPosition,e.after) then
+     local target=clampScroll(hit,(e.goal or e.before)+(e.after-e.before))
+     writeScroll(hit,state,e.before);state.target=target;wake(self)
+    end
+   end)
+   self:_connect(UIS.InputBegan,function(input)
+    if starts(input) then for s,state in pairs(self.smoothScrolls) do if state.hover or input.UserInputType==Enum.UserInputType.Touch then cancelScroll(state,s) end end end
+   end)
+  end
+  if self.smoothScrolls[scroll] then return scroll end
+  local state={rendered=scroll.CanvasPosition,hover=false};self.smoothScrolls[scroll]=state
+  scroll.MouseEnter:Connect(function() state.hover=true end)
+  scroll.MouseLeave:Connect(function() state.hover=false;state.wheelAt=nil;state.external=nil end)
+  scroll.InputBegan:Connect(function(input) if starts(input) then cancelScroll(state,scroll) end end)
+  scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+   local p=scroll.CanvasPosition;if state.writing or same(p,state.rendered) then return end
+   local before=state.rendered or p;local goal=state.target;local now=os.clock()
+   if scrollOpts(self).Enabled and state.hover and state.wheelAt and now-state.wheelAt<=scrollOpts(self).WheelWindow and scroll.ScrollingEnabled~=false then
+    state.target=clampScroll(scroll,(goal or before)+(p-before));writeScroll(scroll,state,before);wake(self)
+   else
+    state.external=state.hover and {before=before,after=p,goal=goal,at=now} or nil
+    state.target=nil;state.rendered=p
+   end
+  end)
+  scroll.Destroying:Connect(function() if self.smoothScrolls then self.smoothScrolls[scroll]=nil end end)
+  return scroll
+ end
+ local oldScroll=NExisUI._scroll
+ function NExisUI:_scroll(parent,props) return self:_registerSmoothScroll(oldScroll(self,parent,props)) end
+ function NExisUI:EnableSmoothScrollFor(scroll)
+  if not scroll or not scroll:IsA("ScrollingFrame") or not scroll:IsDescendantOf(self.root) then return false end
+  self:_registerSmoothScroll(scroll);return true
+ end
+ local oldNew=NExisUI.new
+ function NExisUI.new(opts)
+  local ui=oldNew(opts);opts=opts or {}
+  if opts.smoothScroll==false then ui:SetSmoothScroll(false)
+  elseif type(opts.smoothScroll)=="table" then ui:SetSmoothScrollOptions(opts.smoothScroll) end
+  return ui
+ end
+ local oldCleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  if self.smoothScrollClock then self.smoothScrollClock:Disconnect();self.smoothScrollClock=nil end
+  return oldCleanup(self)
+ end
+
+ -- Public Roblox player information. Thumbnails use the Roblox content URI, with no third-party requests.
+ local function playerRecord(p)
+  return {Id=p.UserId,Username=p.Name,DisplayName=p.DisplayName or p.Name,Age=num(function() return p.AccountAge end),
+   Verified=safe(function() return p.HasVerifiedBadge end),Membership=safe(function() return p.MembershipType.Name end),
+   OnlineHere=true}
+ end
+ local function avatar(id)
+  return "rbxthumb://type=AvatarHeadShot&id="..tostring(id).."&w=150&h=150"
+ end
+ local function roster()
+  local out={}
+  for _,p in ipairs(safe(function() return Players:GetPlayers() end) or {}) do
+   if type(p.UserId)=="number" then table.insert(out,playerRecord(p)) end
+  end
+  table.sort(out,function(a,b) return string.lower(a.Username)<string.lower(b.Username) end)
+  return out
+ end
+ local function playerRows(panel,records,options)
+  options=options or {};local ui=panel.ui
+  return panel:VirtualList(records,{height=options.Height or 210,rowHeight=52,format=function() return "" end,
+   onSelect=options.OnSelect,ContextMenu=options.ContextMenu,render=function(entry,r)
+    if not entry.avatar then
+     local b=entry.button
+     entry.avatar=make("ImageLabel",{BackgroundTransparency=1,Position=offset(5,5),Size=offset(40,40)},b)
+     entry.name=ui:_text(b,"",{Position=offset(52,4),Size=size(-59,23),Font=Enum.Font.BuilderSansMedium})
+     entry.username=ui:_text(b,"",{Position=offset(52,26),Size=size(-59,18),TextSize=12},"muted")
+    end
+    entry.avatar.Image=avatar(r.Id);entry.name.Text=display(r.DisplayName);entry.username.Text="@"..display(r.Username)
+   end})
+ end
+ function Panel:PlayerList(options)
+  options=options or {};local ui=self.ui
+  local filter="";local view;local last
+  local function refresh(force)
+   if not view or not view.Row.Parent or ui.unloaded then return end
+   local filtered,keys={},{}
+   for _,r in ipairs(roster()) do
+    if filter=="" or string.find(string.lower(r.Username),filter,1,true) or string.find(string.lower(r.DisplayName),filter,1,true) or string.find(tostring(r.Id),filter,1,true) then
+     filtered[#filtered+1]=r;keys[#keys+1]=tostring(r.Id)..":"..r.Username..":"..r.DisplayName
+    end
+   end
+   local signature=table.concat(keys,"|")
+   if force or last~=signature then last=signature;view:SetItems(filtered,not force) end
+  end
+  if options.Search then self:SearchBox("Search players…",function(q) filter=string.lower(tostring(q or ""));refresh(true) end) end
+  view=playerRows(self,roster(),{Height=options.Height,OnSelect=options.OnSelect or function(r) ui:OpenPlayerBrowser({UserId=r.Id}) end,ContextMenu=options.ContextMenu})
+  function view:SetFilter(q) filter=string.lower(tostring(q or ""));refresh(true);return self end
+  refresh(true)
+  local links={}
+  if Players.PlayerAdded then links[#links+1]=Players.PlayerAdded:Connect(function() task.defer(refresh) end) end
+  if Players.PlayerRemoving then links[#links+1]=Players.PlayerRemoving:Connect(function() task.defer(refresh) end) end
+  -- A periodic refresh also handles display-name changes and delayed removal signals.
+  ui:ScheduleUpdate(2,function() refresh(false) end,{Owner=view.Row})
+  view.Row.Destroying:Connect(function() for _,c in ipairs(links) do c:Disconnect() end end)
+  return view
+ end
+ function Panel:Game(options)
+  options=options or {};local id=finite(game.PlaceId,0);local universe=finite(game.GameId,0)
+  local card=self:IdentityCard(options.title or "Loading place…","Place "..id,universe>0 and ("rbxthumb://type=GameIcon&id="..universe.."&w=150&h=150") or nil)
+  if not options.title then task.spawn(function()
+   local market=service("MarketplaceService")
+   local info=market and safe(function() return market:GetProductInfoAsync(id,Enum.InfoType.Asset) end)
+   if not info and market then info=safe(function() return market:GetProductInfo(id,Enum.InfoType.Asset) end) end
+   if card.frame.Parent and not self.ui.unloaded then
+    card.title.Text=type(info)=="table" and type(info.Name)=="string" and info.Name~="" and info.Name or "Place name unavailable"
+    card.subtitle.Text="Place "..id
+   end
+  end) end
+  return self
+ end
+ local function openTool(owner,key,title,dimensions,builder)
+  if owner.unloaded then return nil end
+  owner.runtimeTools=owner.runtimeTools or {}
+  local existing=owner.runtimeTools[key]
+  if existing and not existing.unloaded then existing:SetVisible(true);if existing.manager then existing.manager:Focus(existing) end;return existing end
+  local opts={title=title,size=dimensions,intro=false,theme=owner.theme,smoothScroll=owner:GetSmoothScrollOptions(),parent=owner.gui.Parent}
+  local win
+  if owner.manager then
+   local id="nexis_"..key
+   local serial=1
+   while owner.manager:GetWindow(id) do serial=serial+1;id="nexis_"..key.."_"..serial end
+   if #owner.manager.order>=16 then owner:Notify("Window limit reached");return nil end
+   win=owner.manager:CreateWindow(id,opts)
+  else opts.name="NExisUI_"..key.."_"..tostring(owner.gui.Name);opts.parent=owner.gui.Parent;win=NExisUI.new(opts) end
+  owner.runtimeTools[key]=win
+  local ok,err=pcall(builder,win)
+  if not ok then win:Unload();owner.runtimeTools[key]=nil;owner:Notify("Unable to open "..title);warn("[NExisUI] "..tostring(err));return nil end
+  win:OnUnload(function() if owner.runtimeTools[key]==win then owner.runtimeTools[key]=nil end end)
+  if not owner.runtimeToolCleanup then
+   owner.runtimeToolCleanup=true;owner:OnUnload(function()
+    local copy=copyDict(owner.runtimeTools);for _,child in pairs(copy) do if not child.unloaded then child:Unload() end end
+   end)
+  end
+  return win
+ end
+ function NExisUI:OpenPlayerBrowser(options)
+  options=options or {}
+  local win=openTool(self,"players","Player profiles",Vector2.new(790,560),function(w)
+   local people=w:Dock("Players in server",{side="left",id="runtime_players",icon="users"})
+   local detail=w:Dock("Profile",{side="center",id="runtime_profile",icon="user"})
+   local friends=w:Dock("Friends",{side="right",id="runtime_friends",icon="users"})
+   local selected,epoch,busy=nil,0,false
+   local lastRequest=-math.huge
+   local cache={}
+   local idCard=detail:IdentityCard("Select a player","",nil)
+   local fields={}
+   for _,name in ipairs({"User ID","Account age","Membership","Verified badge","In this server","Friends"}) do
+    fields[name]=detail:Stat(name,function()
+     if not selected then return "—" end
+     if name=="User ID" then return display(selected.Id)
+     elseif name=="Account age" then return selected.Age and (selected.Age.." days") or "Unavailable"
+     elseif name=="Membership" then return display(selected.Membership)
+     elseif name=="Verified badge" then return selected.Verified==nil and "Unavailable" or (selected.Verified and "Yes" or "No")
+     elseif name=="In this server" then for _,r in ipairs(roster()) do if r.Id==selected.Id then return "Yes" end end;return "No"
+     else local c=cache[selected.Id];return c and ((c.complete and "" or "≥ ")..#c.items) or "Not loaded" end
+    end)
+   end
+   local status=friends:Label("Select a player to inspect public friends.")
+   local friendList
+   local function select(r)
+    epoch=epoch+1;selected=r
+    idCard.title.Text=display(r.DisplayName);idCard.subtitle.Text="@"..display(r.Username);idCard.image.Image=avatar(r.Id)
+    for _,child in ipairs(idCard.image.Parent:GetChildren()) do if child:IsA("TextLabel") then child.Visible=false end end
+    local c=cache[r.Id]
+    if friendList then friendList:SetItems(c and c.items or {}) end
+    status.Text=c and (c.complete and (#c.items.." friends") or ("Loaded "..#c.items.." friends (partial)")) or "Load public friends to view the list."
+   end
+   local function loadFriends()
+    if not selected or w.unloaded then return end
+    if busy then status.Text="A request is already running. Try again shortly.";return end
+    if os.clock()-lastRequest<1 then status.Text="Please wait before refreshing.";return end
+    lastRequest=os.clock()
+    local id=selected.Id;local token=epoch;busy=true;status.Text="Loading friends…"
+    task.spawn(function()
+     local items,seen={},{};local complete=false;local truncated=false
+     local pages=safe(function() return Players:GetFriendsAsync(id) end)
+     if pages then
+      for _=1,10 do
+       if w.unloaded or token~=epoch then busy=false;return end
+       local page=safe(function() return pages:GetCurrentPage() end)
+       if type(page)~="table" then break end
+       for _,r in ipairs(page) do
+        if type(r.Id)=="number" and not seen[r.Id] then
+         if #items<500 then seen[r.Id]=true;items[#items+1]={Id=r.Id,Username=r.Username or tostring(r.Id),DisplayName=r.DisplayName or r.Username or tostring(r.Id)} else truncated=true end
+        end
+       end
+       if pages.IsFinished then complete=true;break end
+       if #items>=500 then break end
+       local ok=pcall(function() pages:AdvanceToNextPageAsync() end);if not ok then break end
+      end
+     end
+     busy=false
+     if w.unloaded or token~=epoch or not status.Parent then return end
+     if not pages or (#items==0 and not complete) then status.Text="Friends unavailable. Try again later.";return end
+     if truncated then complete=false end
+     if not cache[id] then local count=0;for _ in pairs(cache) do count=count+1 end;if count>=20 then cache={} end end
+     table.sort(items,function(a,b) return string.lower(a.Username)<string.lower(b.Username) end)
+     cache[id]={items=items,complete=complete};friendList:SetItems(items)
+     status.Text=complete and (#items.." friends") or ("Loaded "..#items.." friends (partial)")
+    end)
+   end
+   friends:Button("Load / refresh friends",loadFriends,"primary")
+   friendList=playerRows(friends,{}, {Height=285,OnSelect=function(r)
+    for _,p in ipairs(roster()) do if p.Id==r.Id then select(p);return end end
+    select(r)
+   end})
+   people:Stat("Players",function() return #roster() end)
+   w.RuntimePlayerList=people:PlayerList({Height=315,Search=true,OnSelect=select})
+   w.SelectPlayerProfile=function(_,id)
+    for _,r in ipairs(roster()) do if r.Id==id then select(r);return true end end;return false
+   end
+   w.LoadProfileFriends=loadFriends
+   w.GetSelectedProfile=function() return selected and copyDict(selected) end
+   w.GetProfileFriends=function() local c=selected and cache[selected.Id];return c and c.items or {},c and c.complete or false end
+   local records=roster();if records[1] then select(records[1]) end
+  end)
+  if win and options.UserId then win:SelectPlayerProfile(options.UserId) end
+  return win
+ end
+
+ -- Diagnostics: only official client-visible properties, never a remote IP lookup.
+ local statsService
+ function NExisUI:CollectClientMetrics()
+  statsService=statsService or service("Stats")
+  local s=statsService;local p=Players.LocalPlayer
+  local function prop(name) return s and num(function() return s[name] end) end
+  local function milliseconds(name) local v=prop(name);return v and v*1000 or nil end
+  local mem=s and num(function() return s:GetTotalMemoryUsageMb() end)
+  local fps=finite(self.fps,nil);if fps and fps<=0 then fps=nil end
+  local ping=p and num(function() return p:GetNetworkPing()*1000 end)
+  local enginePing=s and num(function() return s.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+  local camera=workspace.CurrentCamera
+  local viewport=camera and safe(function() return camera.ViewportSize end)
+  return {FPS=fps,FrameMs=fps and 1000/fps or nil,PingMs=ping,EnginePingMs=enginePing,MemoryMb=mem,
+   CPUFrameMs=milliseconds("RenderCPUFrameTime"),
+   GPUFrameMs=milliseconds("RenderGPUFrameTime"),
+   HeartbeatMs=milliseconds("HeartbeatTime"),
+   PhysicsStepMs=milliseconds("PhysicsStepTime"),
+   EngineFrameMs=milliseconds("FrameTime"),Contacts=prop("ContactsCount"),SceneDrawcalls=prop("SceneDrawcallCount"),SceneTriangles=prop("SceneTriangleCount"),ShadowDrawcalls=prop("ShadowsDrawcallCount"),ShadowTriangles=prop("ShadowsTriangleCount"),UIDrawcalls=prop("UI2DDrawcallCount"),UITriangles=prop("UI2DTriangleCount"),UI3DDrawcalls=prop("UI3DDrawcallCount"),UI3DTriangles=prop("UI3DTriangleCount"),ReceiveKbps=prop("DataReceiveKbps"),SendKbps=prop("DataSendKbps"),PhysicsReceiveKbps=prop("PhysicsReceiveKbps"),PhysicsSendKbps=prop("PhysicsSendKbps"),
+   Instances=prop("InstanceCount"),Primitives=prop("PrimitivesCount"),MovingPrimitives=prop("MovingPrimitivesCount"),
+   Viewport=viewport and (math.floor(viewport.X).." × "..math.floor(viewport.Y)) or nil,
+   Input=safe(function() return UIS:GetLastInputType().Name end),Touch=safe(function() return UIS.TouchEnabled end),Keyboard=safe(function() return UIS.KeyboardEnabled end),Gamepad=safe(function() return UIS.GamepadEnabled end),Studio=safe(function() return RunService:IsStudio() end),PlaceId=game.PlaceId,UniverseId=game.GameId,JobId=game.JobId,Players=#roster()}
+ end
+ function NExisUI:OpenPerformanceWindow()
+  return openTool(self,"performance","Client performance",Vector2.new(880,620),function(w)
+   local overview=w:Dock("Live metrics",{side="left",id="runtime_metrics",icon="activity"})
+   local charts=w:Dock("History",{side="center",id="runtime_charts",icon="chart-line"})
+   local system=w:Dock("Client / server",{side="right",id="runtime_system",icon="monitor"})
+   local snapshot=w:CollectClientMetrics();local start=os.clock()
+   local defs={{"FPS","FPS"," fps",0},{"Frame interval","FrameMs"," ms",2},{"Engine frame","EngineFrameMs"," ms",2},{"Network RTT","PingMs"," ms",1},{"Engine data ping","EnginePingMs"," ms",1},{"Client memory","MemoryMb"," MB",1},
+    {"Render CPU","CPUFrameMs"," ms",2},{"Render GPU","GPUFrameMs"," ms",2},{"Heartbeat","HeartbeatMs"," ms",2},{"Physics step","PhysicsStepMs"," ms",2},{"Receive","ReceiveKbps"," KB/s",1},{"Send","SendKbps"," KB/s",1},
+    {"Physics receive","PhysicsReceiveKbps"," KB/s",1},{"Physics send","PhysicsSendKbps"," KB/s",1},{"Instances","Instances","",0},{"Primitives","Primitives","",0},{"Moving primitives","MovingPrimitives","",0}}
+   for _,d in ipairs(defs) do overview:Stat(d[1],function() return metric(snapshot[d[2]],d[3],d[4]) end) end
+   local graphs={}
+   for _,d in ipairs({{"FPS","FPS","Line"},{"Network round-trip (ms)","PingMs","Area"},{"Client memory (MB)","MemoryMb","Line"},{"Download (KB/s)","ReceiveKbps","Area"},{"Upload (KB/s)","SendKbps","Line"},{"CPU frame (ms)","CPUFrameMs","Line"},{"GPU frame (ms)","GPUFrameMs","Line"}}) do
+    local c=charts:Chart(d[1],{Type=d[3],Height=115,Capacity=60,Data={}})
+    graphs[#graphs+1]={chart=c,key=d[2]}
+   end
+   for _,d in ipairs({{"Place ID","PlaceId"},{"Universe ID","UniverseId"},{"Server session","JobId"},{"Players","Players"},{"Viewport","Viewport"},{"Input","Input"},{"Touch","Touch"},{"Keyboard","Keyboard"},{"Gamepad","Gamepad"},{"Studio","Studio"}}) do system:Stat(d[1],function() return display(snapshot[d[2]]) end) end
+   system:Stat("Monitor uptime",function() return metric(os.clock()-start," s") end)
+   system:Label("Server IP / country, GPU model, physical RAM and disk capacity are unavailable to standard LocalScripts.")
+   system:Label("RTT is network round-trip, not input latency. Memory describes the client, not physical RAM.")
+   local renderTab=w:Tab("Rendering")
+   local rendering=renderTab:Dock("Renderer counters",{side="center",id="runtime_render"})
+   for _,d in ipairs({{"Scene draw calls","SceneDrawcalls"},{"Scene triangles","SceneTriangles"},{"Shadow draw calls","ShadowDrawcalls"},{"Shadow triangles","ShadowTriangles"},{"2D UI draw calls","UIDrawcalls"},{"2D UI triangles","UITriangles"},{"3D UI draw calls","UI3DDrawcalls"},{"3D UI triangles","UI3DTriangles"},{"Physics contacts","Contacts"}}) do
+    rendering:Stat(d[1],function() return metric(snapshot[d[2]],"",0) end)
+   end
+   rendering:Label("Counters depend on platform and Roblox API access.")
+   local memTab=w:Tab("Memory")
+   local memory=memTab:Dock("Memory by engine tag",{side="center",id="runtime_memtags"})
+   local tagValues={};local tags=safe(function() return Enum.DeveloperMemoryTag:GetEnumItems() end) or {}
+   for _,tag in ipairs(tags) do memory:Stat(tag.Name,function() return metric(tagValues[tag.Name]," MB",1) end) end
+   if #tags==0 then memory:Label("Memory breakdown unavailable.") end
+   local function sample()
+    snapshot=w:CollectClientMetrics()
+    for _,g in ipairs(graphs) do local v=snapshot[g.key];if finite(v,nil) then g.chart:Push(v) end end
+    local s=statsService
+    if s and w.current==memTab then for _,tag in ipairs(tags) do tagValues[tag.Name]=num(function() return s:GetMemoryUsageMbForTag(tag) end) end end
+   end
+   w:ScheduleUpdate(1,sample,{Owner=w.main})
+   w.RuntimeCharts=graphs
+  end)
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.SmoothScroll=true;c.PlayerBrowser=true;c.ClientPerformance=true;return c end
 end
 
 return NExisUI
