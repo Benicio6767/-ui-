@@ -1,4 +1,4 @@
--- NExisUI v3.9.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.9.1 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -907,22 +907,71 @@ function Tab:_stackView(node)
 	local body=ui:_frame(frame,{Position=offset(0,27),Size=UDim2.new(1,0,1,-27),BackgroundTransparency=1,ClipsDescendants=true})
 	return {frame=frame,tabs=tabs,body=body,buttons={},stack=true}
 end
+-- A split has a passive gap and a small, independently interactive grip.
+function Tab:_refreshSplitHandle(view)
+ local ui=self.ui
+ if not view.alive or not view.frame.Parent then return end
+ local a=ui.appearance or {}
+ local style=a.dockHandleStyle or "Dot"
+ local across=math.max(0,view.gap or 0)
+ local along=math.max(0,view.length or 0)
+ local visible=style~="Hidden" and across>=3 and along>=10 and (view.space or 0)>=4
+ local enabled=visible and not ui.locked
+ local diameter=math.min(a.dockHandleSize or 6,across,along)
+ local markLength=style=="Pill" and math.min(along,diameter*2.8) or diameter
+ local hitLength=math.min(along,math.max(26,markLength+8))
+ view.hit.Visible=visible
+ view.hit.Active=enabled
+ pcall(function() view.hit.Interactable=enabled end)
+ view.hit.Size=view.axis=="x" and offset(across,hitLength) or offset(hitLength,across)
+ view.dot.Size=view.axis=="x" and offset(diameter,markLength) or offset(markLength,diameter)
+ ui:_paint(view.dot,"BackgroundColor3",enabled and (view.dragging or view.hovered) and "accent" or "muted")
+ view.dot.BackgroundTransparency=ui.locked and .65 or 0
+ if view.activeGesture and not enabled and ui.gesture==view.activeGesture then ui:_cancelGesture() end
+end
 function Tab:_splitView(node)
-	local ui=self.ui
-	local grip=ui:_button(self.treeHost,"",{ZIndex=3},"border")
-	grip.InputBegan:Connect(function(input)
-		if ui.locked then return end
-		local r=self.rects[node]
-		if not r then return end
-		local start=node.ratio
-		local span=node.axis=="x" and r.w or r.h
-		ui:_begin(input,function(_,delta)
-			local d=node.axis=="x" and delta.X or delta.Y
-			node.ratio=math.clamp(start+d/math.max(1,span-(ui.appearance and ui.appearance.dockGap or 5)),.12,.88)
-			self:RequestLayout()
-		end)
-	end)
-	return {frame=grip}
+ local ui=self.ui
+ -- This frame only reserves the space between panels; it has no input listener.
+ local gap=make("Frame",{Name="NExisDockGap",BackgroundTransparency=1,Active=false,ClipsDescendants=true,ZIndex=3},self.treeHost)
+ local hit=make("TextButton",{Name="NExisDockHandle",Text="",AutoButtonColor=false,BackgroundTransparency=1,
+  AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Active=true,Selectable=false,ZIndex=4},gap)
+ local dot=make("Frame",{Name="GripMark",BackgroundTransparency=0,Active=false,
+  AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),ZIndex=5},hit)
+ make("UICorner",{CornerRadius=UDim.new(1,0)},dot)
+ pcall(function() dot.Interactable=false end)
+ local view={frame=gap,hit=hit,dot=dot,axis=node.axis,alive=true,hovered=false,dragging=false}
+ local function refresh() self:_refreshSplitHandle(view) end
+ hit.MouseEnter:Connect(function() view.hovered=true;refresh() end)
+ hit.MouseLeave:Connect(function() view.hovered=false;refresh() end)
+ ui:Tooltip(hit,function() if not ui.locked and not view.dragging then return node.axis=="x" and "Drag left or right to resize docks" or "Drag up or down to resize docks" end end)
+ hit.InputBegan:Connect(function(input)
+  if ui.locked or ui.unloaded or ui.current~=self or not ui.visible or not starts(input) or not hit.Visible or not hit.Active or not view.alive or not view.space or view.space<4 then return end
+  local startRatio=node.ratio
+  local span=view.space
+  local origin=view.leading
+  local minimum=view.minimum
+  local moved=false
+  if ui:_begin(input,function(_,delta)
+   if not view.alive or ui.locked or self.views[node]~=view or ui.current~=self then return end
+   local d=node.axis=="x" and delta.X or delta.Y
+   -- A click or tiny pointer jitter is not a resize.
+   if not moved and math.abs(d)<4 then return end
+   if not moved then moved=true end
+   node.ratio=math.clamp((origin+d)/span,math.max(.12,minimum/span),math.min(.88,1-minimum/span))
+   self:RequestLayout()
+  end,function(_,cancelled)
+   view.dragging=false;view.activeGesture=nil
+   if cancelled and moved and view.alive and self.views[node]==view then node.ratio=startRatio;self:RequestLayout() end
+   if view.alive then refresh() end
+  end) then
+   view.activeGesture=ui.gesture;view.dragging=true;ui:HideTooltip();refresh()
+  end
+ end)
+ gap.Destroying:Connect(function()
+  view.alive=false
+  if view.activeGesture and ui.gesture==view.activeGesture then ui:_cancelGesture() end
+ end)
+ return view
 end
 function Tab:_syncRail()
 	local count=0
@@ -996,11 +1045,12 @@ function Tab:_layout()
 		else
 			if not view then view=self:_splitView(node);self.views[node]=view end
 			local span=node.axis=="x" and w or h
-			local gap=self.ui.appearance and self.ui.appearance.dockGap or 5
+			local gap=math.min(math.max(0,span),self.ui.appearance and self.ui.appearance.dockGap or 7)
 			local space=math.max(0,span-gap)
-			local min=math.min(100,space*.35)
+			local min=math.min(100,math.floor(space*.35))
 			local a=math.clamp(math.floor(space*node.ratio),min,math.max(min,space-min))
 			local b=math.max(0,space-a)
+			view.gap=gap;view.space=space;view.leading=a;view.minimum=min;view.length=node.axis=="x" and h or w
 			if node.axis=="x" then
 				view.frame.Position=offset(x+a,y);view.frame.Size=offset(gap,h)
 				visit(node.a,x,y,a,h);visit(node.b,x+a+gap,y,b,h)
@@ -1008,6 +1058,7 @@ function Tab:_layout()
 				view.frame.Position=offset(x,y+a);view.frame.Size=offset(w,gap)
 				visit(node.a,x,y,w,a);visit(node.b,x,y+a+gap,w,b)
 			end
+			self:_refreshSplitHandle(view)
 		end
 	end
 	visit(self.tree,rail,0,math.max(0,area.X-rail),area.Y)
@@ -1028,7 +1079,11 @@ function Tab:_layout()
 			if view.body then for _,p in ipairs(self.panels) do
 				if p.frame.Parent==view.body then p.frame.Parent=self.floating;p.frame.Visible=false end
 			end end
-			discard(self.ui,view.frame);self.views[node]=nil
+			if view.hit and view.dot then
+    view.alive=false
+    if view.activeGesture and self.ui.gesture==view.activeGesture then self.ui:_cancelGesture() end
+   end
+   discard(self.ui,view.frame);self.views[node]=nil
 		end
 	end
 end
@@ -2485,7 +2540,7 @@ local APPEARANCE_DEFAULT={
 	windowRadius=0,panelRadius=0,controlRadius=0,indicatorRadius=0,imageRadius=0,
 	borderWidth=1,borderTransparency=0,windowTransparency=0,panelTransparency=0,controlTransparency=0,
 	navigation="Top",sidebarWidth=145,header="Compact",showAvatar=true,showStatus=true,
-	tabHeight=28,dockGap=5,windowPadding=0,scrollbarWidth=4,
+	tabHeight=28,dockGap=7,dockHandleStyle="Dot",dockHandleSize=6,windowPadding=0,scrollbarWidth=4,
 }
 local APPEARANCES={}
 local function normalizeAppearance(values,base)
@@ -2503,6 +2558,8 @@ local function normalizeAppearance(values,base)
 	out.sidebarWidth=math.floor(bounded(values.sidebarWidth,out.sidebarWidth,100,260)+.5)
 	out.tabHeight=math.floor(bounded(values.tabHeight,out.tabHeight,24,42)+.5)
 	out.dockGap=math.floor(bounded(values.dockGap,out.dockGap,3,14)+.5)
+ out.dockHandleSize=math.floor(bounded(values.dockHandleSize,out.dockHandleSize,3,12)+.5)
+ if values.dockHandleStyle=="Dot" or values.dockHandleStyle=="Pill" or values.dockHandleStyle=="Hidden" then out.dockHandleStyle=values.dockHandleStyle end
 	out.windowPadding=math.floor(bounded(values.windowPadding,out.windowPadding,0,16)+.5)
 	out.scrollbarWidth=math.floor(bounded(values.scrollbarWidth,out.scrollbarWidth,0,10)+.5)
 	if values.navigation=="Top" or values.navigation=="Left" or values.navigation=="Right" then out.navigation=values.navigation end
@@ -2720,7 +2777,7 @@ function NExisUI:_applyAppearance()
 	local previous=self.appearanceApplied
 	local a=self.appearance
 	local changed=not previous
-	for _,key in ipairs({"navigation","header","windowPadding","windowRadius","borderWidth","sidebarWidth","tabHeight","showAvatar","showStatus","dockGap"}) do if not previous or previous[key]~=a[key] then changed=true end end
+	for _,key in ipairs({"navigation","header","windowPadding","windowRadius","borderWidth","sidebarWidth","tabHeight","showAvatar","showStatus","dockGap","dockHandleStyle","dockHandleSize"}) do if not previous or previous[key]~=a[key] then changed=true end end
 	self.appearanceApplied=appearanceCopy(a)
 	if changed then self:_applyChrome();for _,tab in ipairs(self.tabs) do tab:RequestLayout() end end
 	-- Subscribers are internal controls or developer callbacks.
@@ -3025,12 +3082,14 @@ function Panel:AppearanceControls(options)
 		{"indicatorRadius","Slider / switch corners",0,30,1},
 		{"imageRadius","Image corners",0,36,1},
 		{"dockGap","Dock spacing",3,14,1},
+        {"dockHandleSize","Dock handle size",3,12,1},
 		{"windowPadding","Window padding",0,16,1},
 		{"sidebarWidth","Sidebar width",100,260,5},
 		{"tabHeight","Tab height",24,42,1},
 	}) do
 		controls[item[1]]=self:Slider(item[2],item[3],item[4],ui.appearance[item[1]],patch(item[1]),item[5])
 	end
+	controls.dockHandleStyle=self:Dropdown("Dock resize handle",{"Dot","Pill","Hidden"},ui.appearance.dockHandleStyle,patch("dockHandleStyle"))
 	self:Separator()
 	self:Label("Surfaces")
 	for _,item in ipairs({
@@ -3307,6 +3366,9 @@ local iconLock=NExisUI.SetLocked
 function NExisUI:SetLocked(value)
  iconLock(self,value)
  self:BindIcon(self.lockButton,self.locked and "lock" or "lock-open",{only=true})
+ for _,tab in ipairs(self.tabs or {}) do
+  for _,view in pairs(tab.views or {}) do if view.hit and view.dot then tab:_refreshSplitHandle(view) end end
+ end
 end
 local iconButton=Panel.Button
 function Panel:Button(text,callback,style,icon)
@@ -10346,6 +10408,13 @@ do
  end
  local caps=NExisUI.GetCapabilities
  function NExisUI:GetCapabilities() local c=caps(self);c.SmoothScroll=true;c.PlayerBrowser=true;c.ClientPerformance=true;return c end
+end
+
+-- v3.9.1: compact handles are stored in the existing appearance schema.
+NExisUI.VERSION="3.9.1"
+do
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.CompactDockHandles=true;return c end
 end
 
 return NExisUI
