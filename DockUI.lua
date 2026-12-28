@@ -1,4 +1,4 @@
--- DockUI v2.0.0 | Original client-side Roblox Studio UI
+-- DockUI v2.1.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -171,7 +171,7 @@ function DockUI.new(options)
 		BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,TextSize=16,Font=Enum.Font.BuilderSansBold})
 	inset(self.titleBar,10)
 	local lock=self:_button(bar,"Lock",{Position=UDim2.new(1,-116,0,4),Size=offset(62,30)})
-	local hide=self:_button(bar,"—",{Name="DockUIHide",Position=UDim2.new(1,-50,0,4),Size=offset(46,30)})
+	local hide=self:_button(bar,"Minimize",{Name="DockUIHide",Position=UDim2.new(1,-50,0,4),Size=offset(46,30)})
 	lock.Activated:Connect(function() self:SetLocked(not self.locked) end)
 	hide.Activated:Connect(function() self:SetVisible(false) end)
 	self.lockButton=lock
@@ -187,7 +187,7 @@ function DockUI.new(options)
 		BackgroundTransparency=1,ClipsDescendants=true})
 	local footer=self:_frame(self.main,{Position=UDim2.new(0,0,1,-25),Size=size(0,25)},"toolbar")
 	self.status=self:_text(footer,"", {Position=offset(9,0),Size=size(-40,25),TextSize=12},"muted")
-	self.resizeGrip=self:_button(footer,"╱",{Position=UDim2.new(1,-27,0,0),Size=offset(27,25)})
+	self.resizeGrip=self:_button(footer,"Resize",{Position=UDim2.new(1,-27,0,0),Size=offset(27,25)})
 	self.restore=self:_button(self.root,self.title,{AnchorPoint=Vector2.new(1,0),
 		Position=UDim2.new(1,-12,0,12),Size=offset(130,34),Visible=false},"accent")
 	self.restore.Activated:Connect(function() self:SetVisible(true) end)
@@ -416,14 +416,14 @@ function Tab:Dock(title, options)
 	panel.header=ui:_button(header,title,{Size=size(-101,HEADER),BackgroundTransparency=1,
 		TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSansBold})
 	inset(panel.header,8)
-	panel.pinButton=ui:_button(header,"P",{Position=UDim2.new(1,-99,0,3),Size=offset(30,26),TextSize=13})
+	panel.pinButton=ui:_button(header,"Auto hide",{Position=UDim2.new(1,-99,0,3),Size=offset(30,26),TextSize=13})
 	panel.pinButton.Activated:Connect(function() if not ui.locked and panel.dockable~=false then panel:SetAutoHide(not panel.autoHidden) end end)
-	panel.dockButton=ui:_button(header,"↗",{Position=UDim2.new(1,-66,0,3),Size=offset(30,26),TextSize=15})
-	panel.collapse=ui:_button(header,"−",{Position=UDim2.new(1,-33,0,3),Size=offset(30,26),TextSize=16})
+	panel.dockButton=ui:_button(header,"Float",{Position=UDim2.new(1,-66,0,3),Size=offset(30,26),TextSize=15})
+	panel.collapse=ui:_button(header,"Collapse",{Position=UDim2.new(1,-33,0,3),Size=offset(30,26),TextSize=16})
 	panel.body=ui:_scroll(panel.frame,{Position=offset(0,HEADER),Size=UDim2.new(1,0,1,-HEADER)})
 	inset(panel.body,PAD)
 	panel.list=list(panel.body,7)
-	panel.grip=ui:_button(panel.frame,"╱",{AnchorPoint=Vector2.new(1,1),Position=UDim2.fromScale(1,1),Size=offset(22,20),ZIndex=3})
+	panel.grip=ui:_button(panel.frame,"Resize",{AnchorPoint=Vector2.new(1,1),Position=UDim2.fromScale(1,1),Size=offset(22,20),ZIndex=3})
 	panel.list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() panel:_measure() end)
 	panel.dockButton.Activated:Connect(function()
 		if ui.locked or panel.dockable==false then return end
@@ -461,9 +461,9 @@ function Tab:Section(title, options)
 	return self:Dock(title,options)
 end
 function Panel:_refresh()
-	self.dockButton.Text=self.side=="floating" and "↙" or "↗"
-	if self.pinButton then self.pinButton.Text=self.autoHidden and "U" or "P" end
-	self.collapse.Text=self.collapsed and "+" or "−"
+	self.dockButton.Text=self.side=="floating" and "Redock" or "Float"
+	if self.pinButton then self.pinButton.Text=self.autoHidden and "Unpin" or "Auto hide" end
+	self.collapse.Text=self.collapsed and "Expand" or "Collapse"
 	self.body.Visible=not self.collapsed
 	self.grip.Visible=self.side=="floating" and not self.collapsed
 	self.body.Size=UDim2.new(1,0,1,-HEADER-(self.side=="floating" and 20 or 0))
@@ -613,7 +613,7 @@ function Panel:Dropdown(text, options, default, callback)
 	local open=false
 	local control={value=nil}
 	local function refresh()
-		head.Text=(control.value==nil and "Select..." or tostring(control.value))..(open and "  ^" or "  v")
+		head.Text=(control.value==nil and "Select..." or tostring(control.value))
 		local h=#options*28+math.max(0,#options-1)*3
 		choices.Size=size(0,h);choices.Visible=open
 		row.Size=size(-5,open and 57+h or 54)
@@ -680,12 +680,12 @@ end
 function Panel:Question(question,answer)
 	local row=self:_row(30)
 	local ui=self.ui;local open=false
-	local b=ui:_button(row,"> "..question,{Size=size(0,29),TextXAlignment=Enum.TextXAlignment.Left})
+	local b=ui:_button(row,question,{Size=size(0,29),TextXAlignment=Enum.TextXAlignment.Left})
 	local a=ui:_text(row,answer,{Position=offset(0,34),Size=size(0,0),AutomaticSize=Enum.AutomaticSize.Y,
 		TextWrapped=true,TextTruncate=Enum.TextTruncate.None,Visible=false},"muted")
 	local function resize() row.Size=size(-5,open and (34+math.max(20,a.AbsoluteSize.Y)) or 30) end
 	a:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
-	b.Activated:Connect(function() open=not open;a.Visible=open;b.Text=(open and "v " or "> ")..question;resize() end)
+	b.Activated:Connect(function() open=not open;a.Visible=open;b.Text=question;resize() end)
 	return b
 end
 function Panel:Hub(name,icon)
@@ -1186,12 +1186,12 @@ function Panel:MultiSelect(text,options,defaults,callback)
 		return result
 	end
 	local function refresh()
-		head.Text=tostring(#control:Get()).." selected "..(open and "^" or "v")
+		head.Text=tostring(#control:Get()).." selected"
 		container.Visible=open
 		local h=#options*28+math.max(0,#options-1)*3
 		container.Size=size(0,h);row.Size=size(-5,open and 57+h or 53)
 		for v,b in pairs(buttons) do
-			b.Text=(selected[v] and "[x] " or "[ ] ")..tostring(v)
+			b.Text=tostring(v)
 			ui:_paint(b,"TextColor3",selected[v] and "accent" or "text")
 		end
 	end
@@ -1348,7 +1348,7 @@ function Panel:TreeView(nodes,callback,options)
 	local virtual=self:VirtualList(rows,{height=options and options.height or 200,
 		format=function(entry)
 			local n=entry.node
-			return string.rep("  ",entry.depth)..(n.children and (expanded[n] and "v " or "> ") or "- ")..tostring(n.text or n.name or n.id)
+			return string.rep("  ",entry.depth)..tostring(n.text or n.name or n.id)
 		end,onSelect=function(entry)
 			if entry.node.children then expanded[entry.node]=not expanded[entry.node]
 				rows={};flatten(nodes,0);control.list:SetItems(rows)
@@ -2082,7 +2082,7 @@ function DockUI:OpenCommandPalette()
 		Size=UDim2.new(.88,0,.72,0),ClipsDescendants=true},"panel")
 	make("UISizeConstraint",{MaxSize=Vector2.new(520,420)},popup);self:_stroke(popup)
 	self:_text(popup,"Command palette",{Position=offset(10,4),Size=size(-50,26),Font=Enum.Font.BuilderSansBold})
-	local close=self:_button(popup,"×",{Position=UDim2.new(1,-34,0,4),Size=offset(30,26)})
+	local close=self:_button(popup,"Close",{Position=UDim2.new(1,-34,0,4),Size=offset(30,26)})
 	local box=make("TextBox",{Position=offset(10,34),Size=size(-20,34),Text="",PlaceholderText="Search commands and panels",
 		Font=Enum.Font.BuilderSans,TextSize=14,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left},popup)
 	self:_paint(box,"BackgroundColor3","field");self:_paint(box,"TextColor3","text");self:_paint(box,"PlaceholderColor3","muted");inset(box,6)
@@ -2121,7 +2121,7 @@ function DockUI:OpenCommandPalette()
 		results.CanvasSize=offset(0,#d.items*31);results.CanvasPosition=Vector2.new(0,0)
 		drawSelection()
 	end
-	close.Activated:Connect(function() self:CloseCommandPalette() end)
+	self:BindIcon(close,"x",{only=true});close.Activated:Connect(function() self:CloseCommandPalette() end)
 	box:GetPropertyChangedSignal("Text"):Connect(filter)
 	box.FocusLost:Connect(function(enter) if enter and self.commandDialog==d then d.run(d.index) end end)
 	filter()
@@ -3433,7 +3433,7 @@ local externalRefresh=Panel._refresh
 function Panel:_refresh()
  externalRefresh(self)
  if self.detachButton then
-  self.detachButton.Text=self.external and "In" or "Out"
+  self.detachButton.Text=self.external and "Internal float" or "Detach"
   self.ui:BindIcon(self.detachButton,self.external and "panel-left" or "external-link",{only=true,size=14})
  end
 end
@@ -3442,7 +3442,7 @@ function Tab:Dock(title,options)
  local p=externalDock(self,title,options)
  local ui=self.ui
  local header=p.header.Parent
- p.detachButton=ui:_button(header,"Out",{Position=UDim2.new(1,-132,0,3),Size=offset(30,26),TextSize=12})
+ p.detachButton=ui:_button(header,"Detach",{Position=UDim2.new(1,-132,0,3),Size=offset(30,26),TextSize=12})
  p.header.Size=size(-134,HEADER)
  p.detachButton.Activated:Connect(function()
   if ui.locked or p.dockable==false then return end
@@ -5325,5 +5325,568 @@ do
   self.current=nil;self.listening=nil;self.gesture=nil;self.interactionGesture=nil
   self.extensionBusy=false;self.unloadRequested=false
  end
+end
+
+-- v2.1.0: graphical control indicators, anchored popups, and expanded widgets.
+do
+ DockUI.VERSION="2.1.0"
+ -- Functional glyphs use native geometry when the asset is unavailable or decorative icons are hidden.
+ local Glyph={};Glyph.__index=Glyph
+ local SEGMENTS={
+  ["chevron-down"]={{4,6,8,10},{8,10,12,6}},
+  ["chevron-up"]={{4,10,8,6},{8,6,12,10}},
+  ["chevron-right"]={{6,4,10,8},{10,8,6,12}},
+  ["chevron-left"]={{10,4,6,8},{6,8,10,12}},
+  ["check"]={{3,8,6.5,11.5},{6.5,11.5,13,4.5}},
+  ["minus"]={{3,8,13,8}},
+  ["plus"]={{3,8,13,8},{8,3,8,13}},
+  ["x"]={{4,4,12,12},{12,4,4,12}},
+  ["menu"]={{3,4,13,4},{3,8,13,8},{3,12,13,12}},
+  ["arrow-right"]={{3,8,13,8},{9,4,13,8},{13,8,9,12}},
+  ["arrow-left"]={{3,8,13,8},{7,4,3,8},{3,8,7,12}},
+  ["arrow-up-right"]={{4,12,12,4},{7,4,12,4},{12,4,12,9}},
+  ["arrow-down-left"]={{12,4,4,12},{4,7,4,12},{4,12,9,12}},
+  ["external-link"]={{4,12,12,4},{7,4,12,4},{12,4,12,9},{3,5,3,13},{3,13,11,13}},
+  ["grip"]={{6,13,13,6},{10,13,13,10},{3,13,13,3}},
+  ["grip-vertical"]={{5,3,5,5},{5,7,5,9},{5,11,5,13},{11,3,11,5},{11,7,11,9},{11,11,11,13}},
+  ["pin"]={{5,3,11,3},{6,3,6,8},{10,3,10,8},{4,8,12,8},{8,8,8,14}},
+  ["pin-off"]={{5,3,11,3},{6,3,6,8},{10,3,10,8},{4,8,12,8},{8,8,8,14},{3,3,13,13}},
+  ["lock"]={{4,7,12,7},{4,7,4,13},{12,7,12,13},{4,13,12,13},{6,7,6,4},{6,4,10,4},{10,4,10,7}},
+  ["lock-open"]={{4,7,12,7},{4,7,4,13},{12,7,12,13},{4,13,12,13},{6,7,6,4},{6,4,10,4},{10,4,10,5}},
+  ["folder"]={{2,5,6,5},{6,5,8,7},{8,7,14,7},{2,5,2,13},{2,13,14,13},{14,7,14,13}},
+  ["file-code"]={{4,2,10,2},{10,2,13,5},{13,5,13,14},{13,14,4,14},{4,14,4,2},{7,7,6,9},{6,9,7,11}},
+  ["panel-left"]={{2,3,14,3},{2,13,14,13},{2,3,2,13},{14,3,14,13},{6,3,6,13}},
+  ["square"]={{3,3,13,3},{13,3,13,13},{13,13,3,13},{3,13,3,3}},
+ }
+ local function nativeLine(ui,parent,line,token)
+  local x,y,x2,y2=table.unpack(line);local dx,dy=x2-x,y2-y
+  local f=make("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale((x+x2)/32,(y+y2)/32),
+   Size=UDim2.new(math.sqrt(dx*dx+dy*dy)/16,0,0,2),Rotation=math.deg((math.atan2 or math.atan)(dy,dx)),
+   Active=false,BackgroundTransparency=0},parent)
+  ui:_paint(f,"BackgroundColor3",token)
+ end
+ function Glyph:Render()
+  local ui=self.ui
+  if not self.frame.Parent then return end
+  if self.native and self.native.Parent then discard(ui,self.native) end
+  if self.image and self.image.Parent then discard(ui,self.image) end
+  self.native=nil;self.image=nil
+  local n=self.fixedSize or math.clamp(ui.iconSize or 16,12,20)
+  self.frame.Size=offset(n,n)
+  self.frame.Visible=self.name~=nil and (self.required or ui.iconsEnabled~=false)
+  if not self.frame.Visible then return end
+  local native=make("Frame",{Name="VectorFallback",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false},self.frame)
+  self.native=native
+  local segments=SEGMENTS[self.name] or SEGMENTS.square
+  for _,segment in ipairs(segments) do nativeLine(ui,native,segment,self.token) end
+  local d=ui.iconsEnabled~=false and ui:ResolveIcon(self.name,self.pack) or nil
+  if d then
+   local img=make("ImageLabel",{Name="Icon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,Image=d.Image,
+    ImageRectSize=d.ImageRectSize,ImageRectOffset=d.ImageRectOffset,ScaleType=Enum.ScaleType.Fit,Visible=false},self.frame)
+   self.image=img;ui:_paint(img,"ImageColor3",self.token)
+   local function loaded()
+    if self.image~=img or not img.Parent then return end
+    local ok,value=pcall(function() return img.IsLoaded end)
+    img.Visible=ok and value==true;native.Visible=not img.Visible
+   end
+   img:GetPropertyChangedSignal("IsLoaded"):Connect(loaded);loaded()
+  end
+ end
+ function Glyph:Set(name,token)
+  token=token or self.token or "text"
+  if self.name==name and self.token==token then return self end
+  self.name=name;self.token=token;self:Render();return self
+ end
+ local function glyph(ui,parent,name,position,options)
+  options=options or {}
+  local frame=make("Frame",{Name="ControlGlyph",AnchorPoint=options.anchor or Vector2.new(.5,.5),Position=position,
+   Size=offset(16,16),BackgroundTransparency=1,Active=false,ZIndex=parent.ZIndex+1},parent)
+  local g=setmetatable({ui=ui,frame=frame,name=name,token=options.token or "muted",required=options.required~=false,fixedSize=options.size,pack=options.pack},Glyph)
+  ui.controlGlyphs=ui.controlGlyphs or {};ui.controlGlyphs[frame]=g
+  frame.Destroying:Connect(function() if ui.controlGlyphs then ui.controlGlyphs[frame]=nil end end)
+  g:Render();return g
+ end
+ function DockUI:CreateGlyph(parent,name,options)
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"Glyph parent outside UI")
+  options=options or {}
+  return glyph(self,parent,name,options.position or UDim2.fromScale(.5,.5),options)
+ end
+ -- Keep functional window controls graphical even with decorative icons off.
+ local oldIconRender=DockUI._renderIconBinding
+ function DockUI:_renderIconBinding(button,entry)
+  if not entry.only then return oldIconRender(self,button,entry) end
+  if entry.overlay then discard(self,entry.overlay) end
+  local layer=make("Frame",{Name="DockUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
+  entry.overlay=layer;entry.label=nil
+  local g=glyph(self,layer,entry.name,UDim2.fromScale(.5,.5),{size=entry.size,pack=entry.pack,token="text"})
+  g.boundEntry=entry;entry.glyph=g.image or g.native
+  -- Original icon binding uses ImageColor3, so use a transparent image proxy when no asset exists.
+  if not g.image then entry.glyph=make("ImageLabel",{BackgroundTransparency=1,Image="",Visible=false,Active=false},layer) end
+  button.TextTransparency=1
+ end
+ local oldRefreshIcons=DockUI._refreshIcons
+ function DockUI:_refreshIcons()
+  oldRefreshIcons(self)
+  local snapshot={};for _,g in pairs(self.controlGlyphs or {}) do table.insert(snapshot,g) end
+  for _,g in ipairs(snapshot) do if g.frame.Parent and not g.boundEntry then g:Render() end end
+ end
+ local function labelButton(ui,parent,text,props,token)
+  local b=ui:_button(parent,"",props,token or "field")
+  local label=ui:_text(b,tostring(text or ""),{Position=offset(9,0),Size=UDim2.new(1,-34,1,0),
+   TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},"text")
+  return b,label
+ end
+ local function checkGraphic(ui,parent,position,radio)
+  local box=(radio and function(p,props) local f=make("Frame",props,p);ui:_paint(f,"BackgroundColor3","field");return f end or function(p,props) return ui:_frame(p,props,"field") end)(parent,{Name=radio and "RadioIndicator" or "CheckIndicator",
+   AnchorPoint=Vector2.new(.5,.5),Position=position,Size=offset(18,18),Active=false})
+  local border=ui:_stroke(box)
+  local mark
+  if radio then
+   make("UICorner",{CornerRadius=UDim.new(.5,0)},box)
+   mark=make("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=offset(8,8),BackgroundTransparency=0,Active=false,Visible=false},box)
+   make("UICorner",{CornerRadius=UDim.new(.5,0)},mark);ui:_paint(mark,"BackgroundColor3","accent")
+  else mark=glyph(ui,box,nil,UDim2.fromScale(.5,.5),{size=14,token="ink"}) end
+  return {frame=box,Set=function(_,v)
+   ui:_paint(border,"Color",(v==true or v=="mixed") and "accent" or "border")
+   if radio then mark.Visible=v==true else
+    ui:_paint(box,"BackgroundColor3",(v==true or v=="mixed") and "accent" or "field")
+    mark:Set(v==true and "check" or v=="mixed" and "minus" or nil,"ink")
+   end
+  end}
+ end
+ -- Root-level popups never expand the parent dock or get clipped by its body.
+ local Popup={};Popup.__index=Popup
+ local function inside(pos,obj)
+  if not obj or not obj.Parent then return false end
+  local p,s=obj.AbsolutePosition,obj.AbsoluteSize
+  return pos.X>=p.X and pos.Y>=p.Y and pos.X<=p.X+s.X and pos.Y<=p.Y+s.Y
+ end
+ local function evaluate(value)
+  if type(value)=="function" then local ok,v=pcall(value);return ok and v or false end
+  return value
+ end
+ function Popup:_position()
+  if self.closed then return end
+  local ui=self.ui;local v=ui.root.AbsoluteSize
+  local p=self.anchor.AbsolutePosition-ui.root.AbsolutePosition;local a=self.anchor.AbsoluteSize
+  local w=math.min(math.max(100,self.options.Width or a.X),math.max(1,v.X-8))
+  local maxH=math.min(self.options.MaxHeight or 280,math.max(1,v.Y-8))
+  local h=math.min(maxH,self.contentHeight+8)
+  local x,y=p.X,p.Y+a.Y+4
+  if self.options.Position then x=self.options.Position.X;y=self.options.Position.Y
+  elseif y+h>v.Y-4 and p.Y-h-4>=0 then y=p.Y-h-4 end
+  self.frame.Position=offset(math.clamp(x,4,math.max(4,v.X-w-4)),math.clamp(y,4,math.max(4,v.Y-h-4)))
+  self.frame.Size=offset(w,h);self.scroll.CanvasSize=offset(0,self.contentHeight)
+ end
+ function Popup:Close(reason)
+  if self.closed then return end
+  self.closed=true
+  if self.ui.controlPopup==self then self.ui.controlPopup=nil end
+  for _,c in ipairs(self.connections) do c:Disconnect() end;table.clear(self.connections)
+  if self.frame.Parent then discard(self.ui,self.frame) end
+  call(self.options.OnClose,reason or "closed")
+ end
+ function Popup:_highlight()
+  for i,r in ipairs(self.rows) do
+   if r.button then self.ui:_paint(r.button,"BackgroundColor3",i==self.index and "toolbar" or "field") end
+  end
+ end
+ function Popup:Move(delta)
+  local n=#self.rows;if n==0 then return end
+  for j=1,n do
+   local i=((self.index-1+delta*j)%n)+1
+   if self.rows[i].button and not evaluate(self.rows[i].entry.disabled) then
+    self.index=i;self:_highlight()
+    local y=self.rows[i].y;local top=self.scroll.CanvasPosition.Y
+    if y<top then self.scroll.CanvasPosition=Vector2.new(0,y)
+    elseif y+30>top+self.scroll.AbsoluteSize.Y then self.scroll.CanvasPosition=Vector2.new(0,math.max(0,y+30-self.scroll.AbsoluteSize.Y)) end
+    break
+   end
+  end
+ end
+ function Popup:Back()
+  if #self.stack==0 then self:Close("back");return end
+  local prior=table.remove(self.stack);self:SetEntries(prior,true)
+ end
+ function Popup:Activate(index)
+  if self.closed then return end
+  local row=self.rows[index or self.index]
+  if not row or not row.button or evaluate(row.entry.disabled) then return end
+  local a=row.entry
+  if a.back then self:Back();return end
+  if type(a.children)=="table" then table.insert(self.stack,self.entries);self:SetEntries(a.children,true);return end
+  local checked=a.checked
+  if checked~=nil then
+   local nextValue=not evaluate(checked)
+   if type(checked)~="function" then a.checked=nextValue end
+   call(a.onChange,nextValue)
+   if not self.closed then
+    if a.keepOpen then call(a.callback,nextValue);if not self.closed then self:Refresh() end
+    else self:Close("selection");call(a.callback,nextValue) end
+   end
+  elseif a.keepOpen then
+   call(a.callback);if not self.closed then self:Refresh() end
+  else self:Close("selection");call(a.callback) end
+ end
+ function Popup:Refresh()
+  local index,scroll=self.index,self.scroll.CanvasPosition
+  self:SetEntries(self.entries,true);self.index=math.min(index,#self.rows);self.scroll.CanvasPosition=scroll;self:_highlight()
+ end
+ function Popup:SetEntries(entries,preserveStack)
+  if self.closed then return end
+  self.entries=entries or {}
+  if not preserveStack then self.stack={} end
+  for _,row in ipairs(self.rows) do if row.frame.Parent then discard(self.ui,row.frame) end end
+  self.rows={};self.index=0
+  local y=0;local ui=self.ui
+  local sequence={}
+  if #self.stack>0 then table.insert(sequence,{text="Back",icon="arrow-left",back=true}) end
+  for _,entry in ipairs(self.entries) do if #sequence<256 then table.insert(sequence,type(entry)=="table" and entry or {text=tostring(entry)}) end end
+  if #sequence==0 then table.insert(sequence,{text="No results",disabled=true}) end
+  for i,a in ipairs(sequence) do
+   local r={entry=a,y=y}
+   if a.separator then
+    r.frame=ui:_frame(self.scroll,{Position=offset(4,y+4),Size=size(-12,1)},"border");y=y+9
+   else
+    local b,label=labelButton(ui,self.scroll,a.text or a.label or a[1],{Position=offset(0,y),Size=size(-5,28),AutoButtonColor=not evaluate(a.disabled),Selectable=not evaluate(a.disabled)})
+    r.frame=b;r.button=b;r.label=label
+    local leading=8
+    if a.checked~=nil then
+     local c=checkGraphic(ui,b,UDim2.new(0,15,.5,0),a.radio==true);c:Set(evaluate(a.checked));leading=31
+    elseif a.icon then glyph(ui,b,a.icon,UDim2.new(0,15,.5,0),{required=false,token=evaluate(a.disabled) and "muted" or "text"});leading=29 end
+    local trailing=8
+    if a.children then glyph(ui,b,"chevron-right",UDim2.new(1,-14,.5,0),{size=14});trailing=29
+    elseif a.shortcut then
+     trailing=math.min(82,math.max(36,#tostring(a.shortcut)*7+10))
+     ui:_text(b,tostring(a.shortcut),{Position=UDim2.new(1,-trailing,0,0),Size=offset(trailing-5,28),TextXAlignment=Enum.TextXAlignment.Right,TextSize=12},"muted")
+    end
+    label.Position=offset(leading,0);label.Size=UDim2.new(1,-leading-trailing,1,0)
+    if evaluate(a.disabled) then ui:_paint(label,"TextColor3","muted") end
+    b.Activated:Connect(function() self:Activate(i) end)
+    b.MouseEnter:Connect(function() if not evaluate(a.disabled) then self.index=i;self:_highlight() end end)
+    if self.index==0 and not evaluate(a.disabled) then self.index=i end
+    y=y+30
+   end
+   self.rows[i]=r
+  end
+  self.contentHeight=math.max(28,y);self.scroll.CanvasPosition=Vector2.new(0,0);self:_position();self:_highlight()
+ end
+ function DockUI:ClosePopup(reason)
+  if self.controlPopup then self.controlPopup:Close(reason) end
+ end
+ function DockUI:OpenPopup(anchor,entries,options)
+  assert(not self.unloaded and not self.releaseClosing and anchor and (anchor==self.root or anchor:IsDescendantOf(self.root)),"Invalid popup anchor")
+  self:ClosePopup("replaced")
+  options=options or {}
+  local frame=self:_frame(self.root,{Name="DockUIControlPopup",Active=true,ClipsDescendants=true,ZIndex=180},"panel")
+  self:_stroke(frame)
+  local scroll=self:_scroll(frame,{Position=offset(4,4),Size=UDim2.new(1,-8,1,-8),BackgroundTransparency=1,ScrollingDirection=Enum.ScrollingDirection.Y})
+  local p=setmetatable({ui=self,anchor=anchor,frame=frame,scroll=scroll,options=options,rows={},stack={},connections={},index=0},Popup)
+  self.controlPopup=p
+  local function bind(signal,callback) table.insert(p.connections,signal:Connect(callback)) end
+  bind(anchor.Destroying,function() p:Close("anchor-destroyed") end)
+  local ancestor=anchor
+  while ancestor and ancestor~=self.root do
+   local item=ancestor
+   if item:IsA("GuiObject") then bind(item:GetPropertyChangedSignal("Visible"),function() if not item.Visible then p:Close("anchor-hidden") end end) end
+   ancestor=ancestor.Parent
+  end
+  bind(anchor:GetPropertyChangedSignal("AbsolutePosition"),function() p:_position() end)
+  bind(anchor:GetPropertyChangedSignal("AbsoluteSize"),function() p:_position() end)
+  bind(self.root:GetPropertyChangedSignal("AbsoluteSize"),function() p:_position() end)
+  if not self.popupOutsideConnection then
+   self.popupOutsideConnection=self:_connect(UIS.InputBegan,function(input)
+    local popup=self.controlPopup
+    if popup and (starts(input) or input.UserInputType==Enum.UserInputType.MouseButton2) then local at=pointer(input);if not inside(at,popup.frame) and not inside(at,popup.anchor) then popup:Close("outside") end end
+   end)
+  end
+  p:SetEntries(entries);return p
+ end
+ local nav=DockUI._navKey
+ function DockUI:_navKey(input,processed)
+  local p=self.controlPopup
+  if p and not self.modal and not self.commandDialog then
+   local k=input.KeyCode
+   if k==Enum.KeyCode.Escape then p:Close("escape");return true
+   elseif k==Enum.KeyCode.Down then p:Move(1);return true
+   elseif k==Enum.KeyCode.Up then p:Move(-1);return true
+   elseif k==Enum.KeyCode.Return or k==Enum.KeyCode.KeypadEnter then p:Activate();return true
+   elseif k==Enum.KeyCode.Right and p.rows[p.index] and p.rows[p.index].entry.children then p:Activate();return true
+   elseif k==Enum.KeyCode.Left and #p.stack>0 then p:Back();return true end
+  end
+  return nav(self,input,processed)
+ end
+ local oldVisible=DockUI.SetVisible
+ function DockUI:SetVisible(value)
+  if not value then self:ClosePopup("hidden") end
+  return oldVisible(self,value)
+ end
+ local oldSelectTab=DockUI.SelectTab
+ function DockUI:SelectTab(tab)
+  local target=type(tab)=="string" and self:GetTab(tab) or tab
+  if target~=self.current then self:ClosePopup("tab-changed") end
+  return oldSelectTab(self,tab)
+ end
+ local oldModal=DockUI.Modal
+ function DockUI:Modal(...) self:ClosePopup("modal");return oldModal(self,...) end
+ local oldPalette=DockUI.OpenCommandPalette
+ function DockUI:OpenCommandPalette(...) self:ClosePopup("command-palette");return oldPalette(self,...) end
+ local cleanup=DockUI._cleanup
+ function DockUI:_cleanup()
+  self:ClosePopup("unload")
+  local result=cleanup(self)
+  if self.controlGlyphs then table.clear(self.controlGlyphs) end
+  return result
+ end
+ local function selector(panel,text)
+  local ui=panel.ui;local row=panel:_row(54)
+  ui:_text(row,text,{Size=size(0,20)})
+  local b,l=labelButton(ui,row,"",{Position=offset(0,23),Size=size(0,30)})
+  ui:_stroke(b)
+  local arrow=glyph(ui,b,"chevron-down",UDim2.new(1,-15,.5,0))
+  return ui,row,b,l,arrow
+ end
+ local function attachSelector(c,ui,b,arrow,entries)
+  function c:IsOpen() return self.popup~=nil and not self.popup.closed end
+  function c:Close() if self:IsOpen() then self.popup:Close("closed") end;return self end
+  function c:Open()
+   if self.enabled==false or self:IsOpen() then return self end
+   self.popup=ui:OpenPopup(b,entries(),{OnClose=function() self.popup=nil;arrow:Set("chevron-down") end})
+   arrow:Set("chevron-up");return self
+  end
+  function c:SetEnabled(v)
+   self.enabled=v~=false;b.AutoButtonColor=self.enabled;b.Selectable=self.enabled
+   if not self.enabled then self:Close() end
+   return self
+  end
+  b.Activated:Connect(function() if c:IsOpen() then c:Close() else c:Open() end end)
+ end
+ function Panel:Dropdown(text,options,default,callback)
+  local ui,row,b,l,arrow=selector(self,text);options=options or {}
+  local c={Button=b,Row=row,Label=l,enabled=true}
+  function c:Get() return self.value end
+  function c:Set(v,silent)
+   if not table.find(options,v) then return self end
+   local changed=self.value~=v;self.value=v;l.Text=tostring(v);self:Close()
+   if changed and not silent then call(callback,v) end;return self
+  end
+  function c:SetOptions(values,silent)
+   self:Close();options=values or {}
+   if not table.find(options,self.value) then
+    if options[1]~=nil then self:Set(options[1],silent)
+    else self.value=nil;l.Text="Select..." end
+   end
+   return self
+  end
+  attachSelector(c,ui,b,arrow,function()
+   local entries={};for _,v in ipairs(options) do
+    table.insert(entries,{text=tostring(v),radio=true,checked=function() return c.value==v end,callback=function() c:Set(v) end})
+   end;return entries
+  end)
+  l.Text="Select...";c:Set(table.find(options,default) and default or options[1],true)
+  return c
+ end
+ function Panel:MultiSelect(text,options,defaults,callback)
+  local ui,row,b,l,arrow=selector(self,text);options=options or {}
+  local selected={};local c={Button=b,Row=row,Label=l,enabled=true}
+  function c:Get() local result={};for _,v in ipairs(options) do if selected[v] then table.insert(result,v) end end;return result end
+  local function refresh() l.Text=tostring(#c:Get()).." selected" end
+  local function entries()
+   local result={};for _,v in ipairs(options) do
+    table.insert(result,{text=tostring(v),checked=function() return selected[v]==true end,keepOpen=true,onChange=function(on)
+     selected[v]=on;refresh();call(callback,c:Get())
+    end})
+   end;return result
+  end
+  function c:Set(values,silent)
+   table.clear(selected);for _,v in ipairs(values or {}) do if table.find(options,v) then selected[v]=true end end
+   refresh();if self:IsOpen() then self.popup:SetEntries(entries()) end
+   if not silent then call(callback,self:Get()) end;return self
+  end
+  function c:SetOptions(values,silent) local prior=self:Get();self:Close();options=values or {};return self:Set(prior,silent) end
+  function c:SelectAll(silent) return self:Set(options,silent) end
+  function c:Clear(silent) return self:Set({},silent) end
+  attachSelector(c,ui,b,arrow,entries);c:Set(defaults,true);return c
+ end
+ function Panel:ComboBox(text,options,default,callback,config)
+  config=config or {};options=options or {};local ui=self.ui;local row=self:_row(54)
+  ui:_text(row,text,{Size=size(0,20)})
+  local field=ui:_frame(row,{Position=offset(0,23),Size=size(0,30)},"field");local edge=ui:_stroke(field)
+  local box=make("TextBox",{Position=offset(7,0),Size=UDim2.new(1,-41,1,0),Text="",PlaceholderText="Type or select",
+   ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1},field)
+  ui:_paint(box,"TextColor3","text");ui:_paint(box,"PlaceholderColor3","muted")
+  local b=ui:_button(field,"",{AnchorPoint=Vector2.new(1,0),Position=UDim2.fromScale(1,0),Size=offset(30,30)},"field")
+  local arrow=glyph(ui,b,"chevron-down",UDim2.fromScale(.5,.5))
+  local c={Box=box,Input=box,Button=b,Row=row,value="",enabled=true}
+  local function entries(query)
+   local result={};query=string.lower(query or "")
+   for _,v in ipairs(options) do if query=="" or string.find(string.lower(tostring(v)),query,1,true) then
+    table.insert(result,{text=tostring(v),callback=function() c:Set(v) end})
+   end end;return result
+  end
+  function c:Get() return box.Text end
+  function c:IsOpen() return self.popup~=nil and not self.popup.closed end
+  function c:Close() if self:IsOpen() then self.popup:Close("closed") end;return self end
+  function c:Set(v,silent)
+   local value=tostring(v or "")
+   if config.AllowCustom==false then
+    local valid=false;for _,item in ipairs(options) do if tostring(item)==value then valid=true;break end end
+    if not valid then value=self.value end
+   end
+   local changed=self.value~=value;self.value=value;self.setting=true;box.Text=value;self.setting=false
+   if self:IsOpen() then self:Close() end
+   if changed and not silent then call(callback,value) end;return self
+  end
+  function c:Open(query)
+   if not self.enabled then return self end
+   if self:IsOpen() then self.popup:SetEntries(entries(query));return self end
+   self.popup=ui:OpenPopup(field,entries(query),{OnClose=function(reason)
+    self.popup=nil;arrow:Set("chevron-down")
+    if reason=="escape" then self.setting=true;box.Text=self.value;self.setting=false
+    elseif reason=="outside" then self:Set(box.Text) end
+   end});arrow:Set("chevron-up");return self
+  end
+  function c:SetOptions(values) self:Close();options=values or {};return self end
+  function c:SetEnabled(v) self.enabled=v~=false;box.TextEditable=self.enabled;b.AutoButtonColor=self.enabled;if not self.enabled then self:Close() end;return self end
+  box.Focused:Connect(function() ui:_paint(edge,"Color","accent");c:Open() end)
+  box.FocusLost:Connect(function(enter) ui:_paint(edge,"Color","border");if enter or not c:IsOpen() then c:Set(box.Text) end end)
+  box:GetPropertyChangedSignal("Text"):Connect(function() if not c.setting and c:IsOpen() then c:Open(box.Text) end end)
+  b.Activated:Connect(function() if c:IsOpen() then c:Close();c:Set(box.Text) else c:Open() end end)
+  c:Set(default or (config.AllowCustom==false and options[1]) or "",true);return c
+ end
+ function Panel:Checkbox(text,default,callback,config)
+  config=config or {};local ui=self.ui;local row=self:_row(28)
+  local b,l=labelButton(ui,row,text,{Size=size(0,28)});l.Position=offset(31,0);l.Size=UDim2.new(1,-35,1,0)
+  local mark=checkGraphic(ui,b,UDim2.new(0,15,.5,0),false)
+  local c={Button=b,Row=row,Indicator=mark.frame,enabled=true}
+  function c:Get() return self.value end
+  function c:Set(v,silent)
+   local value=config.TriState and v=="mixed" and "mixed" or v==true
+   local changed=self.value~=value;self.value=value;mark:Set(value)
+   if changed and not silent then call(callback,value) end;return self
+  end
+  function c:SetEnabled(v) self.enabled=v~=false;b.AutoButtonColor=self.enabled;b.Selectable=self.enabled;ui:_paint(l,"TextColor3",self.enabled and "text" or "muted");return self end
+  b.Activated:Connect(function() if c.enabled then
+   if config.TriState then if c.value==false then c:Set(true) elseif c.value==true then c:Set("mixed") else c:Set(false) end
+   else c:Set(not c.value) end
+  end end)
+  c:Set(default,true);return c
+ end
+ function Panel:RadioGroup(text,options,default,callback)
+  local ui=self.ui;options=options or {};self:Label(text);local c={enabled=true};local rows={}
+  function c:Get() return self.value end
+  function c:Set(v,silent)
+   if not table.find(options,v) then return self end
+   local changed=self.value~=v;self.value=v
+   for _,r in ipairs(rows) do r.mark:Set(r.value==v) end
+   if changed and not silent then call(callback,v) end;return self
+  end
+  function c:SetEnabled(v) self.enabled=v~=false;for _,r in ipairs(rows) do r.button.AutoButtonColor=self.enabled;r.button.Selectable=self.enabled;ui:_paint(r.label,"TextColor3",self.enabled and "text" or "muted") end;return self end
+  for _,v in ipairs(options) do
+   local row=self:_row(28);local b,l=labelButton(ui,row,tostring(v),{Size=size(0,28)})
+   l.Position=offset(31,0);l.Size=UDim2.new(1,-35,1,0)
+   local mark=checkGraphic(ui,b,UDim2.new(0,15,.5,0),true);table.insert(rows,{value=v,button=b,label=l,mark=mark})
+   b.Activated:Connect(function() if c.enabled then c:Set(v) end end)
+  end
+  c:Set(table.find(options,default) and default or options[1],true);return c
+ end
+ function Panel:SegmentedControl(text,options,default,callback)
+  local ui=self.ui;options=options or {};local row=self:_row(54);ui:_text(row,text,{Size=size(0,20)})
+  local c={Row=row,enabled=true};local buttons={};local n=math.max(1,#options)
+  function c:Get() return self.value end
+  function c:Set(v,silent)
+   if not table.find(options,v) then return self end
+   local changed=self.value~=v;self.value=v
+   for _,item in ipairs(buttons) do ui:_paint(item.button,"BackgroundColor3",item.value==v and "accent" or "field");ui:_paint(item.button,"TextColor3",item.value==v and "ink" or "text") end
+   if changed and not silent then call(callback,v) end;return self
+  end
+  function c:SetEnabled(v) self.enabled=v~=false;for _,item in ipairs(buttons) do item.button.AutoButtonColor=self.enabled;item.button.Selectable=self.enabled end;return self end
+  for i,v in ipairs(options) do
+   local b=ui:_button(row,tostring(v),{Position=UDim2.new((i-1)/n,0,0,23),Size=UDim2.new(1/n,-2,0,30)});ui:_stroke(b)
+   table.insert(buttons,{value=v,button=b});b.Activated:Connect(function() if c.enabled then c:Set(v) end end)
+  end
+  c:Set(table.find(options,default) and default or options[1],true);return c
+ end
+ function Panel:Question(question,answer)
+  local ui=self.ui;local row=self:_row(30);local open=false
+  local b=labelButton(ui,row,question,{Size=size(0,29)})
+  local g=glyph(ui,b,"chevron-right",UDim2.new(1,-15,.5,0))
+  local a=ui:_text(row,answer,{Position=offset(4,34),Size=size(-8,0),AutomaticSize=Enum.AutomaticSize.Y,TextWrapped=true,TextTruncate=Enum.TextTruncate.None,Visible=false},"muted")
+  local function resize() row.Size=size(-5,open and (34+math.max(20,a.AbsoluteSize.Y)) or 30) end
+  a:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+  b.Activated:Connect(function() open=not open;a.Visible=open;g:Set(open and "chevron-down" or "chevron-right");resize() end)
+  return b
+ end
+ function Panel:TreeView(nodes,callback,options)
+  options=options or {};local ui=self.ui;local expanded={};local rows={};local c={}
+  local function flatten(items,depth)
+   if depth>40 then return end
+   for _,node in ipairs(items or {}) do table.insert(rows,{node=node,depth=depth});if node.children and expanded[node] then flatten(node.children,depth+1) end end
+  end
+  local function refresh() rows={};flatten(nodes,0);if c.list then c.list:SetItems(rows) end end
+  refresh()
+  c.list=self:VirtualList(rows,{height=options.height or 200,rowHeight=options.rowHeight,format=function() return "" end,
+   onSelect=function(entry)
+    local node=entry.node;c.selected=node
+    if node.children then expanded[node]=not expanded[node];refresh()
+    else refresh();call(callback,node) end
+   end,render=function(entry,data)
+    local node=data.node;local indent=math.min(data.depth,10)*12+10
+    if not entry.treeLabel then
+     entry.treeArrow=glyph(ui,entry.button,nil,offset(0,0),{size=14})
+     entry.treeIcon=glyph(ui,entry.button,nil,offset(0,0),{size=15,required=false})
+     entry.treeLabel=ui:_text(entry.button,"",{TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},"text")
+    end
+    entry.treeArrow.frame.Position=UDim2.new(0,indent,.5,0)
+    entry.treeArrow:Set(node.children and (expanded[node] and "chevron-down" or "chevron-right") or nil)
+    entry.treeIcon.frame.Position=UDim2.new(0,indent+19,.5,0);entry.treeIcon:Set(node.icon or (node.children and "folder" or "file-code"))
+    local left=indent+(ui.iconSize or 16)+14
+    entry.treeLabel.Position=offset(left,0);entry.treeLabel.Size=UDim2.new(1,-left-4,1,0);entry.treeLabel.Text=tostring(node.text or node.name or node.id or "")
+    ui:_paint(entry.button,"BackgroundColor3",c.selected==node and "toolbar" or "field")
+    ui:_paint(entry.treeLabel,"TextColor3",c.selected==node and "accent" or "text")
+   end})
+  function c:SetNodes(nextNodes) nodes=nextNodes or {};expanded={};self.selected=nil;refresh();return self end
+  function c:SetExpanded(node,value) expanded[node]=value==true;refresh();return self end
+  function c:IsExpanded(node) return expanded[node]==true end
+  function c:GetSelected() return self.selected end
+  return c
+ end
+ function DockUI:OpenContextMenu(target,actions,position,options)
+  options=options or {};local cfg={Width=options.Width or 230,MaxHeight=options.MaxHeight,OnClose=options.OnClose}
+  if position then cfg.Position=position-self.root.AbsolutePosition end
+  return self:OpenPopup(target,actions,cfg)
+ end
+ function DockUI:ContextMenu(target,actions,options)
+  local ui=self;self.contextMenus=self.contextMenus or {}
+  local prior=self.contextMenus[target];if prior and prior.Destroy then prior:Destroy() end
+  local h={};local connections={}
+  function h:Close() if self.popup then self.popup:Close("closed");self.popup=nil end end
+  function h:Open(position) self:Close();self.popup=ui:OpenContextMenu(target,actions,position,options);return self.popup end
+  function h:Destroy() self:Close();for _,c in ipairs(connections) do c:Disconnect() end;table.clear(connections);if ui.contextMenus[target]==self then ui.contextMenus[target]=nil end end
+  h.close=function() h:Close() end
+  h.inside=function(p) return h.popup and not h.popup.closed and inside(p,h.popup.frame) or false end
+  table.insert(connections,target.InputBegan:Connect(function(input) if input.UserInputType==Enum.UserInputType.MouseButton2 then h:Open(pointer(input)) end end))
+  table.insert(connections,target.Destroying:Connect(function() h:Destroy() end))
+  self.contextMenus[target]=h;return h.close,h
+ end
+ function Panel:ContextMenu(target,actions,options) return self.ui:ContextMenu(target,actions,options) end
+ function Panel:MenuButton(text,actions,icon)
+  local ui=self.ui;local row=self:_row(30)
+  local b,l=labelButton(ui,row,text,{Size=size(0,30)})
+  local arrow=glyph(ui,b,"chevron-down",UDim2.new(1,-15,.5,0))
+  if icon then glyph(ui,b,icon,UDim2.new(0,15,.5,0),{required=false});l.Position=offset(30,0);l.Size=UDim2.new(1,-56,1,0) end
+  local popup
+  b.Activated:Connect(function()
+   if popup and not popup.closed then popup:Close("closed");return end
+   popup=ui:OpenContextMenu(b,actions,nil,{OnClose=function() arrow:Set("chevron-down");popup=nil end});arrow:Set("chevron-up")
+  end)
+  return b
+ end
+ local oldCapabilities=DockUI.GetCapabilities
+ function DockUI:GetCapabilities()
+  local f=oldCapabilities(self);f.GraphicalControls=true;f.ControlPopups=true;f.Checkbox=true;f.RadioGroup=true;f.SegmentedControl=true;return f
+ end
+ local oldSupports=DockUI.Supports
+ function DockUI:Supports(feature) return self:GetCapabilities()[feature]==true or oldSupports(self,feature) end
 end
 return DockUI
