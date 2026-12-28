@@ -1,4 +1,4 @@
--- NExisUI v2.3.0 | Original client-side Roblox Studio UI
+-- NExisUI v2.4.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -6,6 +6,29 @@ local RunService = game:GetService("RunService")
 
 local NExisUI, Tab, Panel = {}, {}, {}
 NExisUI.__index, Tab.__index, Panel.__index = NExisUI, Tab, Panel
+
+local function navOrder(ui,entry)
+ if not entry.navOrder then ui.navSerial=(ui.navSerial or 0)+1;entry.navOrder=ui.navSerial end
+ return entry.navOrder
+end
+local function navigationRoots(ui)
+ if not ui.tabGroups then return ui.tabs end
+ local roots,seen={},{}
+ for _,tab in ipairs(ui.tabs) do
+  navOrder(ui,tab)
+  local entry=tab.navGroup or tab
+  if not seen[entry] then seen[entry]=true;navOrder(ui,entry);table.insert(roots,entry) end
+ end
+ for _,group in ipairs(ui.tabGroups) do
+  if not group.destroyed and not seen[group] then navOrder(ui,group);table.insert(roots,group) end
+ end
+ table.sort(roots,function(a,b) return a.navOrder<b.navOrder end)
+ return roots
+end
+local function navActive(ui,entry)
+ return entry.isGroup and ui.current and ui.current.navGroup==entry or ui.current==entry
+end
+local function navLabel(tab) return tab.displayName or tab.name end
 
 local P = {
 	Graphite = { background="#111316", toolbar="#191C20", panel="#202429", field="#171A1E",
@@ -2609,18 +2632,32 @@ function NExisUI:_applyChrome()
 	local contentBottom=25+margin+5
 	local interiorHeight=math.max(0,height-navY-contentBottom)
 	local innerWidth=math.max(1,width-margin*2)
-	local pinnedCount=0
-	for i,t in ipairs(self.tabs) do
-		t.button.LayoutOrder=i
-		if t.pinned then pinnedCount=pinnedCount+1;t.button.Parent=self.pinnedList else t.button.Parent=self.tabList end
-	end
-	self.pinnedList.Visible=pinnedCount>0
-	local top=a.navigation=="Top"
-	local dir=top and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical
-	local scrolling=top and Enum.ScrollingDirection.X or Enum.ScrollingDirection.Y
-	self.navStrip.FillDirection=dir;self.pinnedStrip.FillDirection=dir
-	self.tabList.ScrollingDirection=scrolling;self.pinnedList.ScrollingDirection=scrolling
-	for _,t in ipairs(self.tabs) do t.button.Size=top and offset(math.clamp(#t.name*8+24,78,168),a.tabHeight) or size(-8,a.tabHeight) end
+ local pinnedCount,pinnedRows,order=0,0,0
+ local top=a.navigation=="Top"
+ for _,t in ipairs(navigationRoots(self)) do
+  local parent=t.pinned and self.pinnedList or self.tabList
+  order=order+1;t.button.LayoutOrder=order
+  t.button.Parent=parent
+  t.button.Size=top and offset(math.clamp(#navLabel(t)*8+24,78,168),a.tabHeight) or size(-8,a.tabHeight)
+  if t.pinned then pinnedCount=pinnedCount+1;pinnedRows=pinnedRows+1 end
+  if t.isGroup then
+   for _,child in ipairs(t.children) do
+    if child.navRow and not child.destroyed then
+     order=order+1;child.navRow.LayoutOrder=order;child.navRow.Parent=parent
+     child.navRow.Size=size(-8,a.tabHeight)
+     child.navRow.Visible=not top and t.expanded
+     child.button.Visible=child.navRow.Visible;child.button.Selectable=child.navRow.Visible
+     child.button.Position=offset(17,0);child.button.Size=UDim2.new(1,-17,1,0)
+     if t.pinned and child.navRow.Visible then pinnedRows=pinnedRows+1 end
+    end
+   end
+  end
+ end
+ self.pinnedList.Visible=pinnedCount>0
+ local dir=top and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical
+ local scrolling=top and Enum.ScrollingDirection.X or Enum.ScrollingDirection.Y
+ self.navStrip.FillDirection=dir;self.pinnedStrip.FillDirection=dir
+ self.tabList.ScrollingDirection=scrolling;self.pinnedList.ScrollingDirection=scrolling
 	if top then
 		local navH=a.tabHeight+10
 		local pinW=pinnedCount>0 and math.min(math.floor(innerWidth*.40),pinnedCount*120+8) or 0
@@ -2632,7 +2669,7 @@ function NExisUI:_applyChrome()
 	else
 		local navW=math.min(a.sidebarWidth,math.max(82,math.floor(innerWidth*.40)))
 		local navX=a.navigation=="Left" and margin or width-margin-navW
-		local pinH=pinnedCount>0 and math.min(math.floor(interiorHeight*.42),pinnedCount*(a.tabHeight+4)+8) or 0
+		local pinH=pinnedCount>0 and math.min(math.floor(interiorHeight*.42),pinnedRows*(a.tabHeight+4)+8) or 0
 		self.tabList.Position=offset(navX,navY);self.tabList.Size=UDim2.new(0,navW,1,-navY-contentBottom-pinH-(pinH>0 and 4 or 0))
 		self.pinnedList.Position=UDim2.new(0,navX,1,-contentBottom-pinH);self.pinnedList.Size=offset(navW,pinH)
 		local workX=a.navigation=="Left" and margin+navW+8 or margin+8
@@ -3184,8 +3221,8 @@ local iconChrome=NExisUI._applyChrome
 function NExisUI:_applyChrome()
  iconChrome(self)
  if self.appearance and self.appearance.navigation=="Top" and self.iconsEnabled~=false then
-  for _,tab in ipairs(self.tabs) do
-   if tab.icon and self:ResolveIcon(tab.icon) then tab.button.Size=offset(math.clamp(#tab.name*8+44,90,208),self.appearance.tabHeight) end
+  for _,tab in ipairs(navigationRoots(self)) do
+   if tab.icon and self:ResolveIcon(tab.icon) then tab.button.Size=offset(math.clamp(#navLabel(tab)*8+44,90,208),self.appearance.tabHeight) end
   end
  end
 end
@@ -5865,7 +5902,7 @@ do
  end
  local function tabWidth(ui,tab)
   local icon=ui.iconsEnabled~=false and tab.icon and ui:ResolveIcon(tab.icon)
-  return math.max(65,textWidth(tab.button,tab.name)+(icon and ((ui.iconSize or 16)+26) or 20))
+  return math.max(65,textWidth(tab.button,navLabel(tab))+(icon and ((ui.iconSize or 16)+26) or 20)+(tab.isGroup and 23 or 0))
  end
  function NExisUI:_syncWindowControls()
   if not self.maximizeButton or self.unloaded then return end
@@ -5933,13 +5970,13 @@ do
    local nextWidth=tabWidth(ui,t)+(count>0 and 4 or 0)
    if used+nextWidth<=available then picked[t]=true;used=used+nextWidth;count=count+1 end
   end
-  for _,t in ipairs(group) do if t==ui.current then pick(t);break end end
-  for _,t in ipairs(group) do if t~=ui.current then pick(t) end end
+  for _,t in ipairs(group) do if navActive(ui,t) then pick(t);break end end
+  for _,t in ipairs(group) do if not navActive(ui,t) then pick(t) end end
   return picked,count
  end
  local function layoutTopGroup(ui,scroll,overflow,pinned)
   local group={};local total=0
-  for _,t in ipairs(ui.tabs) do
+  for _,t in ipairs(navigationRoots(ui)) do
    if (t.pinned==true)==pinned then
     local w=tabWidth(ui,t)
     t.button.Size=offset(w,ui.appearance.tabHeight)
@@ -5963,7 +6000,7 @@ do
    t.button.Selectable=t.button.Visible
   end
   -- Distinguish the active group if an exceptionally long tab can only fit in its menu.
-  local active=ui.current
+  local active=ui.current and (ui.current.navGroup or ui.current)
   local hiddenActive=needsMenu and active and (active.pinned==true)==pinned and not chosen[active]
   ui:_paint(overflow,"BackgroundColor3",hiddenActive and "accent" or "field")
   ui:_paint(overflow,"TextColor3",hiddenActive and "ink" or "text")
@@ -5996,7 +6033,12 @@ do
    else
     self.navigationOverflow.Visible=false;self.pinnedOverflow.Visible=false
     self.tabList.ScrollingEnabled=true;self.pinnedList.ScrollingEnabled=true
-    for _,t in ipairs(self.tabs) do t.button.Visible=true;t.button.Selectable=true end
+    for _,t in ipairs(navigationRoots(self)) do
+     t.button.Visible=true;t.button.Selectable=true
+     if t.isGroup then for _,child in ipairs(t.children) do
+      if child.navRow and not child.destroyed then child.navRow.Visible=t.expanded;child.button.Visible=t.expanded;child.button.Selectable=t.expanded end
+     end end
+    end
    end
   end
   self.applyingWindowChrome=false
@@ -6019,11 +6061,16 @@ do
   b.Activated:Connect(function()
    if ui.controlPopup and ui.controlPopup.anchor==b then ui:ClosePopup("closed");return end
    local items={}
-   for _,tab in ipairs(ui.tabs) do
+   local function leaf(t)
+    return {text=navLabel(t),icon=t.icon,radio=true,checked=function() return ui.current==t end,
+      callback=function() ui:SelectTab(t) end}
+   end
+   for _,tab in ipairs(navigationRoots(ui)) do
     if (tab.pinned==true)==pinned then
-     local t=tab
-     table.insert(items,{text=t.name,icon=t.icon,radio=true,checked=function() return ui.current==t end,
-      callback=function() ui:SelectTab(t) end})
+     if tab.isGroup then
+      local children={};for _,child in ipairs(tab.children) do table.insert(children,leaf(child)) end
+      table.insert(items,{text=tab.name,icon=tab.icon,children=children})
+     else table.insert(items,leaf(tab)) end
     end
    end
    ui:OpenPopup(b,items,{Width=math.max(200,math.min(340,ui.main.AbsoluteSize.X-12)),MaxHeight=320})
@@ -6412,5 +6459,245 @@ do
  end
  local oldInfo=NExisUI.GetFrameworkInfo
  function NExisUI:GetFrameworkInfo() local info=oldInfo(self);info.Capabilities=self:GetCapabilities();return info end
+end
+
+-- v2.4.0: one-level navigation groups with independent child dock pages.
+do
+ NExisUI.VERSION="2.4.0"
+ local Group={};Group.__index=Group
+ local function refreshGroup(group)
+  local ui=group.ui
+  if group.destroyed or not group.button.Parent then return end
+  local active=navActive(ui,group)
+  local top=ui.appearance.navigation=="Top"
+  ui:_paint(group.button,"BackgroundColor3",active and "accent" or "field")
+  ui:_paint(group.label,"TextColor3",active and "ink" or "text")
+  local opened=top and ui.controlPopup and ui.controlPopup.anchor==group.button
+  group.arrow:Set(top and (opened and "chevron-up" or "chevron-down") or (group.expanded and "chevron-down" or "chevron-right"),active and "ink" or "muted")
+  if group.glyph then
+   group.glyph:Set(group.icon,active and "ink" or "muted")
+   local iconShown=ui.iconsEnabled~=false and ui:ResolveIcon(group.icon)~=nil
+   local lead=iconShown and (ui.iconSize or 16)+14 or 9
+   group.label.Position=offset(lead,0);group.label.Size=UDim2.new(1,-lead-27,1,0)
+  end
+ end
+ function Group:GetSubTab(name)
+  return self.byName[name]
+ end
+ function Group:GetSubTabs() return table.clone and table.clone(self.children) or {table.unpack(self.children)} end
+ function Group:SetExpanded(value)
+  if self.destroyed then return false end
+  self.expanded=value==true;self.ui:_applyChrome();return self
+ end
+ function Group:IsExpanded() return self.expanded end
+ function Group:SetPinned(value)
+  if self.destroyed then return false end
+  self.pinned=value==true
+  for _,child in ipairs(self.children) do child.pinned=self.pinned end
+  self.ui:_applyChrome();return self
+ end
+ function Group:SetIcon(name)
+  self.icon=name;self.glyph:Set(name);self.ui:_applyChrome();return self
+ end
+ function Group:Select(name)
+  if self.destroyed then return false end
+  local tab=type(name)=="table" and name or self.byName[name]
+  if not tab or tab.navGroup~=self then return false end
+  return self.ui:SelectTab(tab)
+ end
+ function Group:Open()
+  if self.destroyed then return false end
+  local ui=self.ui
+  if ui.appearance.navigation~="Top" then self:SetExpanded(not self.expanded);return true end
+  if ui.controlPopup and ui.controlPopup.anchor==self.button then ui:ClosePopup("closed");return true end
+  if not self.button.Visible then return false end
+  local items={}
+  for _,child in ipairs(self.children) do
+   local t=child
+   table.insert(items,{text=navLabel(t),radio=true,checked=function() return ui.current==t end,callback=function() self:Select(t) end})
+  end
+  ui:OpenPopup(self.button,items,{Width=math.max(180,self.button.Size.X.Offset),MaxHeight=320,OnClose=function() refreshGroup(self) end})
+  refreshGroup(self);return true
+ end
+ local function attach(group,tab,name)
+  local ui=group.ui
+  if tab.navGroup and tab.navGroup~=group then error("Tab already belongs to another group") end
+  if tab.navGroup==group then return tab end
+  tab.navGroup=group;tab.displayName=name;tab.pinned=group.pinned
+  tab.navRow=ui:_frame(ui.tabList,{Name="NExisUISubTabRow",BackgroundTransparency=1,Visible=false,Size=size(-8,ui.appearance.tabHeight)})
+  tab.button.Parent=tab.navRow;tab.button.Text=name;tab.button.Position=offset(17,0);tab.button.Size=UDim2.new(1,-17,1,0)
+  local binding=ui.iconBindings and ui.iconBindings[tab.button]
+  if binding and binding.label then binding.label.Text=name end
+  table.insert(group.children,tab);group.byName[name]=tab
+  ui:_applyChrome();return tab
+ end
+ function Group:SubTab(name,options,icon)
+  assert(not self.destroyed and not self.ui.unloaded,"Tab group unavailable")
+  name=tostring(name)
+  assert(#name>0 and #name<=64,"Invalid subtab name")
+  if self.byName[name] then return self.byName[name] end
+  local key=self.name.." / "..name
+  assert(#key<=96 and not self.ui:GetTab(key),"Duplicate or oversized subtab path")
+  local opts=type(options)=="table" and copyDict(options) or {}
+  opts.pinned=self.pinned
+  if type(options)=="string" then opts.icon=options end
+  if icon then opts.icon=icon end
+  local tab=self.ui:Tab(key,opts)
+  return attach(self,tab,name)
+ end
+ Group.Tab=Group.SubTab
+ function Group:Destroy()
+  if self.destroyed or self.ui.unloaded then return false end
+  local ui=self.ui
+  ui:ClosePopup("group-destroyed")
+  -- Home may be used as an overview page. Keep it alive rather than destroy it.
+  local children=self:GetSubTabs()
+  for _,tab in ipairs(children) do
+   if tab==ui.home then
+    tab.navGroup=nil;tab.displayName=nil;tab.button.Text=tab.name;tab.button.Parent=ui.tabList
+    if tab.navRow and tab.navRow.Parent then discard(ui,tab.navRow) end;tab.navRow=nil
+   else tab:Destroy() end
+  end
+  self.destroyed=true
+  ui.byTabGroup[self.name]=nil
+  local index=table.find(ui.tabGroups,self);if index then table.remove(ui.tabGroups,index) end
+  if self.button.Parent then discard(ui,self.button) end
+  table.clear(self.children);table.clear(self.byName)
+  ui:_applyChrome();return true
+ end
+ function NExisUI:TabGroup(name,options)
+  assert(not self.unloaded,"UI unloaded")
+  name=tostring(name);assert(#name>0 and #name<=64,"Invalid tab group name")
+  options=type(options)=="table" and options or {}
+  self.tabGroups=self.tabGroups or {};self.byTabGroup=self.byTabGroup or {}
+  if self.byTabGroup[name] then return self.byTabGroup[name] end
+  assert(#self.tabGroups<16,"Tab group limit reached")
+  for _,tab in ipairs(self.tabs) do navOrder(self,tab) end
+  local group=setmetatable({ui=self,name=name,isGroup=true,children={},byName={},expanded=options.expanded~=false,
+   pinned=options.pinned==true,icon=options.icon or "folder"},Group)
+  navOrder(self,group)
+  local b=self:_button(self.tabList,"",{Name="NExisUITabGroup",Size=size(-8,self.appearance.tabHeight)})
+  group.button=b
+  group.label=self:_text(b,name,{Position=offset(29,0),Size=UDim2.new(1,-56,1,0),TextXAlignment=Enum.TextXAlignment.Left})
+  group.glyph=self:CreateGlyph(b,group.icon,{position=UDim2.new(0,15,.5,0),required=false})
+  group.arrow=self:CreateGlyph(b,"chevron-down",{position=UDim2.new(1,-13,.5,0),size=14})
+  b.Activated:Connect(function() group:Open() end)
+  table.insert(self.tabGroups,group);self.byTabGroup[name]=group
+  self:_applyChrome();return group
+ end
+ function NExisUI:GetTabGroup(name) return self.byTabGroup and self.byTabGroup[name] end
+ -- Convenience: an existing page can become the overview of a group.
+ function Tab:SubTab(name,options,icon)
+  if self.navGroup then return self.navGroup:SubTab(name,options,icon) end
+  local ui=self.ui
+  local group=ui:GetTabGroup(self.name)
+  if not group then group=ui:TabGroup(self.name,{icon=self.icon,pinned=self.pinned}) end
+  if not group.byName.Overview then
+   group.navOrder=self.navOrder or navOrder(ui,self)
+   attach(group,self,"Overview")
+  else
+   assert(group.byName.Overview==self,"Group already has a different overview")
+  end
+  return group:SubTab(name,options,icon)
+ end
+ local oldTab=NExisUI.Tab
+ function NExisUI:Tab(...)
+  local tab=oldTab(self,...);navOrder(self,tab);return tab
+ end
+ local oldPin=Tab.SetPinned
+ function Tab:SetPinned(value)
+  if self.navGroup then self.navGroup:SetPinned(value);return self end
+  return oldPin(self,value)
+ end
+ local oldDestroy=Tab.Destroy
+ function Tab:Destroy()
+  local group,row=self.navGroup,self.navRow
+  local ui=self.ui
+  local result=oldDestroy(self)
+  if result and group then
+   local at=table.find(group.children,self);if at then table.remove(group.children,at) end
+   if group.byName[self.displayName]==self then group.byName[self.displayName]=nil end
+   self.navGroup=nil;self.navRow=nil
+   if row and row.Parent then discard(ui,row) end
+   ui:ClosePopup("subtab-destroyed");ui:_applyChrome()
+  end
+  return result
+ end
+ local oldSelect=NExisUI.SelectTab
+ function NExisUI:SelectTab(tab)
+  local target=type(tab)=="string" and self:GetTab(tab) or tab
+  if target and target.navGroup and self.appearance and self.appearance.navigation~="Top" then target.navGroup.expanded=true end
+  local result=oldSelect(self,tab)
+  if result and self.tabGroups then self:_applyChrome() end
+  return result
+ end
+ local oldChrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome()
+  oldChrome(self)
+  for _,group in ipairs(self.tabGroups or {}) do refreshGroup(group) end
+ end
+ -- Keep the established per-page layout schema and add only optional group state.
+ local oldLayout=NExisUI.GetLayout
+ function NExisUI:GetLayout()
+  local data=oldLayout(self)
+  if self.tabGroups then
+   data.navigationGroups={}
+   for _,g in ipairs(self.tabGroups) do data.navigationGroups[g.name]={expanded=g.expanded,pinned=g.pinned} end
+  end
+  return data
+ end
+ local oldValidate=NExisUI.ValidateLayout
+ function NExisUI.ValidateLayout(data)
+  local clean,err=oldValidate(data)
+  if not clean then return nil,err end
+  if type(data.navigationGroups)=="table" then
+   clean.navigationGroups={}
+   local count=0
+   for name,state in pairs(data.navigationGroups) do
+    if type(name)=="string" and #name>0 and #name<=64 and type(state)=="table" and count<16 then
+     clean.navigationGroups[name]={expanded=state.expanded~=false,pinned=state.pinned==true};count=count+1
+    end
+   end
+  end
+  return clean
+ end
+ local oldApply=NExisUI.ApplyLayout
+ function NExisUI:ApplyLayout(data)
+  local ok,err=oldApply(self,data)
+  if ok and self.tabGroups then
+   for _,g in ipairs(self.tabGroups) do
+    local state=type(data.navigationGroups)=="table" and data.navigationGroups[g.name]
+    if type(state)=="table" then g.expanded=state.expanded~=false;g.pinned=state.pinned==true end
+    for _,child in ipairs(g.children) do child.pinned=g.pinned end
+   end
+   self:_applyChrome()
+  end
+  return ok,err
+ end
+ local oldCleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  for _,g in ipairs(self.tabGroups or {}) do g.destroyed=true;table.clear(g.children);table.clear(g.byName) end
+  if self.tabGroups then table.clear(self.tabGroups) end
+  if self.byTabGroup then table.clear(self.byTabGroup) end
+  return oldCleanup(self)
+ end
+ local oldInvariants=NExisUI.ValidateInvariants
+ function NExisUI:ValidateInvariants()
+  local ok,issues=oldInvariants(self)
+  local seen={}
+  for _,g in ipairs(self.tabGroups or {}) do
+   if g.destroyed or g.ui~=self or self.byTabGroup[g.name]~=g then table.insert(issues,"Invalid tab group "..g.name) end
+   for _,t in ipairs(g.children) do
+    if seen[t] or t.destroyed or t.navGroup~=g or self:GetTab(t.name)~=t or g.byName[t.displayName]~=t or not t.navRow or t.button.Parent~=t.navRow or t.pinned~=g.pinned then
+     table.insert(issues,"Invalid subtab "..t.name)
+    end
+    seen[t]=true
+   end
+  end
+  for _,t in ipairs(self.tabs or {}) do if t.navGroup and not seen[t] then table.insert(issues,"Untracked subtab "..t.name) end end
+  return ok and #issues==0,issues
+ end
+ local oldCaps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local caps=oldCaps(self);caps.TabGroups=true;caps.SubTabs=true;return caps end
 end
 return NExisUI
