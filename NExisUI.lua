@@ -1,4 +1,4 @@
--- NExisUI v2.4.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.4.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -588,14 +588,14 @@ end
 function Panel:Slider(text, min, max, default, callback, step)
 	min=finite(min,0);max=math.max(min,finite(max,100));step=math.max(.000001,finite(step,1))
 	local ui=self.ui;local row=self:_row(43)
-	ui:_text(row,text,{Size=size(-74,20)})
+	local titleLabel=ui:_text(row,text,{Size=size(-74,20)})
 	local shown=ui:_text(row,"",{AnchorPoint=Vector2.new(1,0),Position=UDim2.fromScale(1,0),Size=offset(70,20),
 		TextXAlignment=Enum.TextXAlignment.Right},"muted")
 	local hit=ui:_button(row,"",{Position=offset(0,23),Size=size(0,20),BackgroundTransparency=1})
 	local track=ui:_frame(hit,{Position=offset(0,7),Size=size(0,6)},"field")
 	local fill=ui:_frame(track,{Size=UDim2.fromScale(0,1)},"accent")
 	local knob=ui:_frame(track,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(0,.5),Size=offset(12,14)},"text")
-	local control={}
+	local control={Row=row,Label=titleLabel,ValueLabel=shown}
 	function control:Set(n,silent)
 		n=math.clamp(finite(n,min),min,max)
 		n=n==max and max or math.clamp(min+math.floor((n-min)/step+.5)*step,min,max)
@@ -945,6 +945,9 @@ function Tab:_layout()
 						b=self.ui:_button(view.tabs,p.title,{Size=offset(math.clamp(#p.title*8+18,68,150),25)})
 						view.buttons[id]=b
 						b.Activated:Connect(function() node.active=id;self:_layout() end)
+                        b.InputBegan:Connect(function(input)
+                            if self.ui.stackTabDrag and starts(input) then local panel=self.byId[id];if panel then panel:_drag(input) end end
+                        end)
 					end
 					b.LayoutOrder=i
 					self.ui:_paint(b,"BackgroundColor3",node.active==id and "accent" or "field")
@@ -1319,11 +1322,13 @@ function Panel:VirtualList(items,options)
 		end
 		for i=needed+1,#pool do pool[i].button.Visible=false end
 	end
-	function control:SetItems(values)
+	function control:SetItems(values,preserveScroll)
 		data=values or {};scroll.CanvasSize=offset(0,#data*stride)
-		scroll.CanvasPosition=Vector2.new(0,0);refresh(true);return self
+		if not preserveScroll then scroll.CanvasPosition=Vector2.new(0,0) end;refresh(true);return self
 	end
 	function control:GetItems() return data end
+	control.Scroll=scroll;control.Row=row;control.Pool=pool
+	function control:Refresh() refresh(true);return self end
 	local function schedule()
 		if pending then return end;pending=true
 		task.defer(function() pending=false;refresh(false) end)
@@ -3540,6 +3545,9 @@ function Panel:_drag(input)
  if ui.locked or self.destroyed or self.draggable==false then return end
  if ui.manager then ui:Focus() end
  local moved=false
+ if self.fullscreenState then return end
+ local linked=self.floatingGroup
+ local linkedSnapshot=linked and linked:_snapshot() or nil
  local initial=self.frame.AbsolutePosition-ui.root.AbsolutePosition
  local startTree=Tree.copy(t.tree)
  local startSide,startLast,startAuto,startPeek=self.side,self.lastSide,self.autoHidden,self.peek
@@ -3565,17 +3573,34 @@ function Panel:_drag(input)
    self:Detach(origin.X,origin.Y)
   end
   self.external.x=origin.X+delta.X;self.external.y=origin.Y+delta.Y
+  if ui._snapFloatingRect then self.external.x,self.external.y=ui:_snapFloatingRect(self,self.external.x,self.external.y) end
   ui:_placeExternal(self)
+  if linked and self.floatingGroup==linked then linked:_follow(self,linkedSnapshot) end
+  local tabTarget=ui.FindDockTabTarget and ui:FindDockTabTarget(at,self)
+  if tabTarget then ui:_showDockTabPreview(tabTarget);return end
+  local dest=ui.FindDockWindowTarget and ui:FindDockWindowTarget(at,self)
+  if dest then ui:_showDockWindowPreview(dest);return end
   local ext,inside=targets(at)
   ui:_showExternalPreview(self,ext,inside)
  end,function(at,cancel)
   ui:_showExternalPreview(self,nil,nil);t:_preview(nil)
   if not moved then if self.side=="floating" then ui:_raise(self) end;return end
   if cancel then
+   if linked and linkedSnapshot then linked:_restore(linkedSnapshot) end
    self.side=startSide;self.lastSide=startLast;self.autoHidden=startAuto;self.peek=startPeek
    self.external=startExt;self.x=oldX;self.y=oldY;t.tree=startTree
    self:_refresh();t:_layout();if startExt then ui:_placeExternal(self) end
    return
+  end
+  local tabTarget=ui.FindDockTabTarget and ui:FindDockTabTarget(at,self)
+  if tabTarget then
+   self:MoveToTab(tabTarget,{Side="center",Select=true});return
+  end
+  local dest,destTab
+  if ui.FindDockWindowTarget then dest,destTab=ui:FindDockWindowTarget(at,self) end
+  if dest and destTab then
+   local replacement=ui.manager:TransferDock(self,dest.windowId,destTab.name)
+   if replacement then replacement:Dock("center");dest:SelectTab(destTab);return end
   end
   if self.dockable~=false and ui.visible and ui.current~=t and contains(at,ui.workspace.AbsolutePosition,ui.workspace.AbsoluteSize) then
    ui:SelectTab(t)
@@ -3584,6 +3609,7 @@ function Panel:_drag(input)
   local eventDepth=self.placementEventDepth or 0;self.placementEventDepth=eventDepth+1
   if ext then self:_setExternal(ext)
   elseif inside then
+   if self.floatingGroup then self.floatingGroup:Remove(self) end
    self.external=nil;self.side=inside.side;self.lastSide=inside.side;self.autoHidden=false;self.peek=false
    if inside.root then t.tree=Tree.insert(t.tree,t.tree,self.id,inside.side,.3)
    elseif inside.node then t.tree=Tree.insert(t.tree,inside.node,self.id,inside.side,.3)
@@ -6700,4 +6726,1421 @@ do
  local oldCaps=NExisUI.GetCapabilities
  function NExisUI:GetCapabilities() local caps=oldCaps(self);caps.TabGroups=true;caps.SubTabs=true;return caps end
 end
+
+-- v2.5.0: Advanced Inputs
+do
+ NExisUI.VERSION="2.5.0"
+ local function numeric(min,max,step)
+  min=finite(min,0);max=math.max(min,finite(max,100));step=math.max(.000001,finite(step,1))
+  return min,max,step,function(x)
+   x=math.clamp(finite(tonumber(x),min),min,max)
+   return x==max and max or math.clamp(min+math.floor((x-min)/step+.5)*step,min,max)
+  end
+ end
+ local function field(ui,parent,props)
+  local box=make("TextBox",{ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,Text="",TextXAlignment=Enum.TextXAlignment.Left},parent)
+  for k,v in pairs(props) do box[k]=v end
+  ui:_paint(box,"BackgroundColor3","field");ui:_paint(box,"TextColor3","text");ui:_stroke(box);inset(box,6)
+  return box
+ end
+ local function iconButton(ui,parent,name,props)
+  local b=ui:_button(parent,"",props);ui:BindIcon(b,name,{only=true,size=14});return b
+ end
+ local function useDrag(panel,hit,move,begin)
+  local ui=panel.ui
+  hit.InputBegan:Connect(function(input)
+   if panel.destroyed or not hit.Parent then return end
+   local prior=panel.body.ScrollingEnabled
+   if ui:_begin(input,move,function() if panel.body.Parent then panel.body.ScrollingEnabled=prior~=false end end) then
+    panel.body.ScrollingEnabled=false
+    if begin then begin(pointer(input)) end
+   end
+  end)
+ end
+ local function numberInput(panel,text,min,max,default,callback,step,drag)
+  local ui=panel.ui;min,max,step=finite(min,0),finite(max,100),finite(step,1)
+  local quant;min,max,step,quant=numeric(min,max,step)
+  local row=panel:_row(54);ui:_text(row,text,{Size=size(0,20)})
+  local minus=iconButton(ui,row,"minus",{Position=offset(0,23),Size=offset(28,30)})
+  local plus=iconButton(ui,row,"plus",{Position=UDim2.new(1,-28,0,23),Size=offset(28,30)})
+  local box=field(ui,row,{Position=offset(31,23),Size=UDim2.new(1,drag and -94 or -62,0,30),TextXAlignment=Enum.TextXAlignment.Center})
+  local c={Row=row,Box=box,enabled=true}
+  function c:Get() return self.value end
+  function c:Set(v,silent)
+   local n=quant(v);local changed=self.value~=n;self.value=n;box.Text=string.format("%.8g",n)
+   if changed and not silent then call(callback,n) end;return self
+  end
+  function c:SetEnabled(v) self.enabled=v~=false;box.TextEditable=self.enabled;minus.Selectable=self.enabled;plus.Selectable=self.enabled;return self end
+  box.FocusLost:Connect(function() if c.enabled and tonumber(box.Text) then c:Set(tonumber(box.Text)) else c:Set(c.value,true) end end)
+  minus.Activated:Connect(function() if c.enabled then c:Set(c.value-step) end end)
+  plus.Activated:Connect(function() if c.enabled then c:Set(c.value+step) end end)
+  if drag then
+   local handle=iconButton(ui,row,"grip-vertical",{Position=UDim2.new(1,-60,0,23),Size=offset(28,30)})
+   local origin
+   useDrag(panel,handle,function(_,delta) if c.enabled and origin~=nil then c:Set(origin+delta.X*step/4) end end,function() origin=c.enabled and c.value or nil end)
+   ui:Tooltip(handle,"Drag horizontally to adjust");c.DragHandle=handle
+  end
+  c:Set(default,true);return c
+ end
+ function Panel:InputNumber(text,min,max,default,callback,step) return numberInput(self,text,min,max,default,callback,step,false) end
+ function Panel:DragNumber(text,min,max,default,callback,step) return numberInput(self,text,min,max,default,callback,step,true) end
+ function Panel:RangeSlider(text,min,max,default,callback,step)
+  local ui=self.ui;local quant;min,max,step,quant=numeric(min,max,step)
+  local row=self:_row(48);ui:_text(row,text,{Size=UDim2.new(.5,0,0,20)})
+  local value=ui:_text(row,"",{Position=UDim2.new(.5,0,0,0),Size=UDim2.new(.5,0,0,20),TextXAlignment=Enum.TextXAlignment.Right},"muted")
+  local hit=ui:_button(row,"",{Position=offset(7,23),Size=size(-14,22),BackgroundTransparency=1})
+  local track=ui:_frame(hit,{Position=offset(0,9),Size=size(0,5)},"field")
+  local fill=ui:_frame(track,{},"accent")
+  local a=ui:_frame(track,{AnchorPoint=Vector2.new(.5,.5),Size=offset(12,18)},"text")
+  local b=ui:_frame(track,{AnchorPoint=Vector2.new(.5,.5),Size=offset(12,18)},"text")
+  local c={Row=row,Track=track,Hit=hit,enabled=true};local active
+  local function alpha(n) return max>min and (n-min)/(max-min) or 0 end
+  function c:Get() return self.low,self.high end
+  function c:Set(lo,hi,silent)
+   lo,hi=quant(lo),quant(hi);lo,hi=math.min(lo,hi),math.max(lo,hi)
+   local changed=self.low~=lo or self.high~=hi;self.low=lo;self.high=hi
+   local l,r=alpha(lo),alpha(hi);a.Position=UDim2.fromScale(l,.5);b.Position=UDim2.fromScale(r,.5)
+   fill.Position=UDim2.fromScale(l,0);fill.Size=UDim2.fromScale(r-l,1)
+   value.Text=string.format("%.6g — %.6g",lo,hi)
+   if changed and not silent then call(callback,lo,hi) end;return self
+  end
+  function c:SetEnabled(v) self.enabled=v~=false;return self end
+  local function raw(p) return min+(max-min)*math.clamp((p.X-track.AbsolutePosition.X)/math.max(1,track.AbsoluteSize.X),0,1) end
+  local function follow(p)
+   if not c.enabled or not active then return end
+   local n=raw(p);if active=="low" then c:Set(math.min(n,c.high),c.high) else c:Set(c.low,math.max(n,c.low)) end
+  end
+  useDrag(self,hit,follow,function(p)
+   local n=raw(p);active=math.abs(n-c.low)<math.abs(n-c.high) and "low" or "high";follow(p)
+  end)
+  c:Set(default and default[1] or min,default and default[2] or max,true);return c
+ end
+ local function hsv(c)
+  local r,g,b=c.R,c.G,c.B;local mx,mn=math.max(r,g,b),math.min(r,g,b);local d=mx-mn
+  local h=0;if d>0 then if mx==r then h=((g-b)/d)%6 elseif mx==g then h=(b-r)/d+2 else h=(r-g)/d+4 end end
+  return h/6,mx==0 and 0 or d/mx,mx
+ end
+ local function colorHSV(h,s,v)
+  h=(h%1)*6;s=math.clamp(s,0,1);v=math.clamp(v,0,1)
+  local x=v*s*(1-math.abs(h%2-1));local q=v*(1-s);local c=v*s
+  local rgb={{c,x,0},{x,c,0},{0,c,x},{0,x,c},{x,0,c},{c,0,x}}
+  local t=rgb[math.floor(h)+1];return Color3.new(t[1]+q,t[2]+q,t[3]+q)
+ end
+ function Panel:ColorPicker(text,default,callback,options)
+  options=options or {};local ui=self.ui;local row=self:_row(55)
+  ui:_text(row,text,{Size=size(0,20)})
+  local swatch=ui:_frame(row,{Position=offset(0,23),Size=offset(38,30)});ui:_stroke(swatch)
+  local hex=field(ui,row,{Position=offset(44,23),Size=size(-44,30),PlaceholderText="#RRGGBB"})
+  local c={Row=row,Hex=hex,Swatch=swatch,alpha=math.clamp(finite(options.Transparency,0),0,1),mode="RGB"}
+  local sliders={};local names={};local busy=false
+  local function rgbString(v) return string.format("#%02X%02X%02X",math.floor(v.R*255+.5),math.floor(v.G*255+.5),math.floor(v.B*255+.5)) end
+  local function update()
+   busy=true;swatch.BackgroundColor3=c.value;swatch.BackgroundTransparency=c.alpha;hex.Text=rgbString(c.value)
+   local h,s,v=hsv(c.value)
+   local vals=c.mode=="HSV" and {h*360,s*100,v*100} or {c.value.R*255,c.value.G*255,c.value.B*255}
+   -- Use normalized input controls so RGB/HSV can share the same rows.
+   local scales=c.mode=="HSV" and {360,100,100} or {255,255,255}
+   for i,control in ipairs(sliders) do
+    names[i].Text=c.mode=="HSV" and ({"Hue","Saturation","Value"})[i] or ({"Red","Green","Blue"})[i]
+    control:Set(vals[i]/scales[i]*100,true);control.ValueLabel.Text=string.format("%.0f",vals[i])
+   end
+   if c.alphaSlider then c.alphaSlider:Set(c.alpha*100,true) end
+   busy=false
+  end
+  function c:Get() return self.value,self.alpha end
+  function c:Set(v,silent) if typeof(v)~="Color3" then return self end;self.value=v;update();if not silent then call(callback,v,self.alpha) end;return self end
+  function c:SetTransparency(v,silent) self.alpha=math.clamp(finite(v,self.alpha),0,1);update();if not silent then call(callback,self.value,self.alpha) end;return self end
+  function c:SetHex(v,silent)
+   if type(v)~="string" then return false end;v=v:gsub("^#","")
+   if not v:match("^%x%x%x%x%x%x$") then return false end
+   self:Set(Color3.fromRGB(tonumber(v:sub(1,2),16),tonumber(v:sub(3,4),16),tonumber(v:sub(5,6),16)),silent);return true
+  end
+  function c:SetMode(mode) if mode~="RGB" and mode~="HSV" then return false end;self.mode=mode;if self.modeControl then self.modeControl:Set(mode,true) end;update();return true end
+  c.modeControl=self:SegmentedControl("Color space",{"RGB","HSV"},"RGB",function(v) c:SetMode(v) end)
+  for i=1,3 do
+   sliders[i]=self:Slider("Channel "..i,0,100,0,function()
+    if busy or #sliders<3 then return end
+    local x,y,z=sliders[1]:Get()/100,sliders[2]:Get()/100,sliders[3]:Get()/100
+    c:Set(c.mode=="HSV" and colorHSV(x,y,z) or Color3.new(x,y,z))
+   end,.1)
+   names[i]=sliders[i].Label
+  end
+  c.alphaSlider=self:Slider("Transparency",0,100,c.alpha*100,function(v) if not busy then c:SetTransparency(v/100) end end,1)
+  hex.FocusLost:Connect(function() if not c:SetHex(hex.Text) then hex.Text=rgbString(c.value) end end)
+  c:Set(default or Color3.fromRGB(128,128,128),true);return c
+ end
+ function Panel:ListBox(text,items,default,callback,options)
+  options=options or {};local ui=self.ui;self:Label(text);local c={items=items or {},selected={}}
+  local function containsValue(v) return table.find(c.items,v)~=nil end
+  function c:Get()
+   if not options.Multiple then return self.value end
+   local out={};for _,v in ipairs(self.items) do if self.selected[v] then table.insert(out,v) end end;return out
+  end
+  function c:Set(value,silent)
+   table.clear(self.selected)
+   if options.Multiple then for _,v in ipairs(type(value)=="table" and value or {}) do if containsValue(v) then self.selected[v]=true end end
+   else self.value=containsValue(value) and value or nil end
+   if self.list then self.list:SetItems(self.items,true) end
+   if not silent then call(callback,self:Get()) end;return self
+  end
+  function c:SetItems(values,silent) local before=self:Get();self.items=values or {};return self:Set(before,silent) end
+  c.list=self:VirtualList(c.items,{height=options.Height or 150,format=function(v) if options.Format then return options.Format(v) end;return tostring(v) end,
+   onSelect=function(v) if options.Multiple then c.selected[v]=not c.selected[v];c.list:SetItems(c.items,true);call(callback,c:Get()) else c:Set(v) end end,
+   render=function(entry,v) local selected=options.Multiple and c.selected[v] or c.value==v;ui:_paint(entry.button,"BackgroundColor3",selected and "accent" or "field");ui:_paint(entry.button,"TextColor3",selected and "ink" or "text") end})
+  c:Set(default,true);return c
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.AdvancedInputs=true;return c end
+end
+
+-- v2.6.0: DataTable & TreeView Engine
+do
+ NExisUI.VERSION="2.6.0"
+ local function descriptor(v,i)
+  if type(v)=="table" then
+   return {id=v.Id or v.id or i,title=tostring(v.Title or v.title or v.Name or v.Id or i),key=v.Key or v.key or i,
+    weight=math.max(.04,finite(v.Width or v.width,1)),pinned=v.Pinned==true,editable=v.Editable==true,render=v.Render,parse=v.Parse}
+  end
+  return {id=i,title=tostring(v),key=i,weight=1}
+ end
+ function Panel:DataTable(columns,rows,options)
+  options=options or {};local ui=self.ui;local header=self:_row(28)
+  local c={columns={},source=rows or {},selected={},headers={},view={},sortId=nil,descending=false}
+  for i,v in ipairs(columns or {}) do if i<=32 then table.insert(c.columns,descriptor(v,i)) end end
+  local function colById(id) for i,col in ipairs(c.columns) do if col.id==id then return col,i end end end
+  local function geometry()
+   local total=0;for _,col in ipairs(c.columns) do total=total+col.weight end
+   local x=0;local out={}
+   for _,col in ipairs(c.columns) do local w=col.weight/math.max(total,.01);out[col]={x=x,w=w};x=x+w end
+   return out
+  end
+  local function pinOrder()
+   local a,b={},{};for _,col in ipairs(c.columns) do table.insert(col.pinned and a or b,col) end
+   for _,col in ipairs(b) do table.insert(a,col) end;c.columns=a
+  end
+  function c:GetItems() return self.view end
+  function c:GetColumns() local out={};for _,col in ipairs(self.columns) do table.insert(out,copyDict(col)) end;return out end
+  function c:GetSelected() local out={};for _,r in ipairs(self.view) do if self.selected[r] then table.insert(out,r) end end;return out end
+  function c:Select(row,silent)
+   if not table.find(self.source,row) then return false end
+   if options.MultiSelect then self.selected[row]=not self.selected[row] else table.clear(self.selected);self.selected[row]=true end
+   self.list:Refresh();if not silent then call(options.onSelect,row,table.find(self.view,row));call(options.onSelectionChanged,self:GetSelected()) end;return true
+  end
+  local function sortView()
+   local list={};for i,row in ipairs(c.source) do table.insert(list,{r=row,i=i}) end
+   local col=colById(c.sortId)
+   if col then
+    table.sort(list,function(a,b)
+     local av,bv=a.r[col.key],b.r[col.key]
+     if av==bv then return a.i<b.i end
+     local less
+     local an,bn=type(av)=="number" and av==av,type(bv)=="number" and bv==bv
+     if an~=bn then less=an
+     elseif an and bn then less=av<bv
+     else local x,y=string.lower(tostring(av or "")),string.lower(tostring(bv or ""));if x==y then return a.i<b.i end;less=x<y end
+     if c.descending then return not less else return less end
+    end)
+   end
+   c.view={};for _,entry in ipairs(list) do table.insert(c.view,entry.r) end
+   if c.list then c.list:SetItems(c.view) end
+  end
+  local function layoutHeaders()
+   local g=geometry()
+   for _,col in ipairs(c.columns) do
+    local h=c.headers[col];local r=g[col]
+    if h then
+     h.button.Position=UDim2.fromScale(r.x,0);h.button.Size=UDim2.new(r.w,-3,1,0)
+     h.grip.Position=UDim2.new(r.x+r.w,-5,0,0)
+     h.arrow:Set(c.sortId==col.id and (c.descending and "chevron-down" or "chevron-up") or nil)
+    end
+   end
+   if c.list then c.list:Refresh() end
+  end
+  function c:SetItems(values)
+   self.source=values or {};table.clear(self.selected);sortView();return self
+  end
+  function c:Sort(id,descending)
+   if not colById(id) then return false end
+   self.sortId=id;self.descending=descending==true;sortView();layoutHeaders();return true
+  end
+  function c:SetColumnWidth(id,weight)
+   local col=colById(id);if not col then return false end
+   col.weight=math.clamp(finite(weight,col.weight),.04,100);layoutHeaders();return true
+  end
+  function c:MoveColumn(id,index)
+   local col,from=colById(id);if not col then return false end
+   table.remove(self.columns,from);table.insert(self.columns,math.clamp(math.floor(finite(index,from)),1,#self.columns+1),col)
+   pinOrder();layoutHeaders();return true
+  end
+  function c:SetColumnPinned(id,value)
+   local col=colById(id);if not col then return false end;col.pinned=value==true;pinOrder();layoutHeaders();return true
+  end
+  function c:SetCell(row,id,value,silent)
+   local col=colById(id);if not col or not table.find(self.source,row) then return false end
+   if col.parse then local ok,result=pcall(col.parse,value);if not ok or result==nil then return false end;value=result end
+   if options.onEdit and not silent then local ok,accept=pcall(options.onEdit,row,id,value);if not ok or accept==false then return false end end
+   row[col.key]=value
+   if self.sortId==id then sortView() else self.list:Refresh() end
+   return true
+  end
+  pinOrder()
+  for _,col in ipairs(c.columns) do
+   local h={};c.headers[col]=h
+   h.button=ui:_button(header,"",{Size=size(0,28)})
+   h.label=ui:_text(h.button,col.title,{Position=offset(4,0),Size=size(-22,28)},"accent")
+   h.arrow=ui:CreateGlyph(h.button,nil,{position=UDim2.new(1,-10,.5,0),size=12})
+   h.grip=ui:_button(header,"",{Size=offset(5,28),ZIndex=3},"border")
+   ui:Tooltip(h.grip,"Drag to resize column")
+   ui:BindInteraction(h.button,{OnClick=function() c:Sort(col.id,c.sortId==col.id and not c.descending or false) end,
+    OnDragEnd=function(e,cancelled)
+     if cancelled then return end
+     local a=math.clamp((e.Position.X-header.AbsolutePosition.X)/math.max(1,header.AbsoluteSize.X),0,1)
+     local g=geometry();for i,target in ipairs(c.columns) do if a<=g[target].x+g[target].w then c:MoveColumn(col.id,i);break end end
+    end},{DragThreshold=6})
+   local start,total
+   ui:BindInteraction(h.grip,{OnDown=function() start=col.weight;total=0;for _,x in ipairs(c.columns) do total=total+x.weight end end,
+    OnDrag=function(e) c:SetColumnWidth(col.id,start+e.Delta.X/math.max(1,header.AbsoluteSize.X)*total) end},{DragThreshold=2})
+  end
+  sortView()
+  c.list=self:VirtualList(c.view,{height=options.height or 180,rowHeight=options.rowHeight,format=function() return "" end,
+   onSelect=function(row) c:Select(row) end,render=function(entry,row)
+    entry.current=row;entry.cellsByColumn=entry.cellsByColumn or {}
+    local g=geometry()
+    for _,col in ipairs(c.columns) do
+     local cell=entry.cellsByColumn[col]
+     if not cell then
+      if col.editable then
+       cell=make("TextBox",{Text="",ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1,TextTruncate=Enum.TextTruncate.AtEnd},entry.button)
+       ui:_paint(cell,"TextColor3","text")
+       local editRow
+       cell.Focused:Connect(function() editRow=entry.current end)
+       cell.FocusLost:Connect(function() if editRow and editRow==entry.current then c:SetCell(editRow,col.id,cell.Text) end;editRow=nil end)
+      else cell=ui:_text(entry.button,"",{TextXAlignment=Enum.TextXAlignment.Left}) end
+      entry.cellsByColumn[col]=cell
+     end
+     local r=g[col];cell.Position=UDim2.new(r.x,3,0,0);cell.Size=UDim2.new(r.w,-6,1,0)
+     if UIS:GetFocusedTextBox()~=cell then cell.Text=tostring(row[col.key]==nil and "" or row[col.key]) end
+     ui:_paint(cell,"TextColor3",c.selected[row] and "ink" or "text")
+     if col.render then call(col.render,cell,row[col.key],row,col) end
+    end
+    ui:_paint(entry.button,"BackgroundColor3",c.selected[row] and "accent" or "field")
+    if options.ContextMenu and not entry.contextBound then
+     entry.contextBound=true
+     entry.button.InputBegan:Connect(function(input)
+      if input.UserInputType==Enum.UserInputType.MouseButton2 then
+       local actions=options.ContextMenu
+       if type(actions)=="function" then local ok,a=pcall(actions,entry.current);actions=ok and a or {} end
+       if type(actions)=="table" then ui:OpenContextMenu(entry.button,actions,pointer(input)) end
+      end
+     end)
+    end
+   end})
+  layoutHeaders();return c
+ end
+ function Panel:TreeView(nodes,callback,options)
+  options=options or {};local ui=self.ui;local expanded={};local rows={};local c={nodes=nodes or {},query=""}
+  local function label(n) return tostring(n.text or n.name or n.id or "") end
+  local function locate(items,target,parent,depth,seen)
+   if depth>40 then return end;seen=seen or {}
+   for i,n in ipairs(items or {}) do
+    if n==target then return items,i,parent end
+    if not seen[n] then seen[n]=true;local l,j,p=locate(n.children,target,n,depth+1,seen);if l then return l,j,p end end
+   end
+  end
+  local function matches(n,depth,seen)
+   if depth>40 or seen[n] then return false end;seen[n]=true
+   if c.query=="" or string.find(string.lower(label(n)),c.query,1,true) then return true end
+   for _,child in ipairs(n.children or {}) do if matches(child,depth+1,seen) then return true end end;return false
+  end
+  local function flatten(items,depth,seen)
+   if depth>40 then return end
+   for _,n in ipairs(items or {}) do if not seen[n] then
+    seen[n]=true
+    if matches(n,depth,{}) then table.insert(rows,{node=n,depth=depth});if n.children and (expanded[n] or c.query~="") then flatten(n.children,depth+1,seen) end end
+   end end
+  end
+  local function refresh() rows={};flatten(c.nodes,0,{});if c.list then c.list:SetItems(rows,true) end end
+  function c:GetSelected() return self.selected end
+  function c:SetNodes(v) self.nodes=v or {};expanded={};self.selected=nil;refresh();return self end
+  function c:SetExpanded(node,v) if not locate(self.nodes,node,nil,0) then return false end;expanded[node]=v==true;refresh();return self end
+  function c:IsExpanded(node) return expanded[node]==true end
+  function c:Select(node,silent) if not locate(self.nodes,node,nil,0) then return false end;self.selected=node;refresh();if not silent then call(callback,node) end;return true end
+  function c:ExpandAll(value)
+   local function visit(items,depth,seen) if depth>40 then return end;for _,n in ipairs(items or {}) do if not seen[n] then seen[n]=true;if n.children then expanded[n]=value~=false;visit(n.children,depth+1,seen) end end end end
+   visit(self.nodes,0,{});refresh();return self
+  end
+  function c:Filter(q) self.query=string.lower(tostring(q or ""));refresh();return self end
+  function c:MoveNode(node,parent,index)
+   local src,at=locate(self.nodes,node,nil,0);if not src or node==parent then return false end
+   if parent and (not locate(self.nodes,parent,nil,0) or locate(node.children,parent,node,0)) then return false end
+   if options.onMove then local ok,allowed=pcall(options.onMove,node,parent,index);if not ok or allowed==false then return false end end
+   if parent and not parent.children then parent.children={} end
+   local dest=parent and parent.children or self.nodes
+   if index and src==dest and at<index then index=index-1 end
+   table.remove(src,at);index=math.clamp(math.floor(finite(index,#dest+1)),1,#dest+1);table.insert(dest,index,node)
+   if parent then expanded[parent]=true end;refresh();return true
+  end
+  refresh()
+  c.list=self:VirtualList(rows,{height=options.height or 200,rowHeight=options.rowHeight,format=function() return "" end,
+   onSelect=function(item) local n=item.node;c.selected=n;if n.children then expanded[n]=not expanded[n];refresh() else refresh();call(callback,n) end end,
+   render=function(entry,item)
+    entry.node=item.node;local n=item.node;local indent=math.min(item.depth,10)*12+10
+    if not entry.treeLabel then
+     entry.treeArrow=ui:CreateGlyph(entry.button,nil,{size=14});entry.treeIcon=ui:CreateGlyph(entry.button,nil,{size=15,required=false})
+     entry.treeLabel=ui:_text(entry.button,"",{TextXAlignment=Enum.TextXAlignment.Left})
+     if options.DragDrop then
+      local draggingNode
+      ui:BindInteraction(entry.button,{OnDown=function() draggingNode=entry.node end,OnDragEnd=function(e,cancelled)
+       if cancelled or not draggingNode then return end
+       for _,target in ipairs(c.list.Pool) do
+        if target~=entry and target.button.Visible and target.node then
+         local p,s=target.button.AbsolutePosition,target.button.AbsoluteSize
+         if e.Position.X>=p.X and e.Position.X<=p.X+s.X and e.Position.Y>=p.Y and e.Position.Y<=p.Y+s.Y then
+          if target.node.children then c:MoveNode(draggingNode,target.node) else local _,idx,parent=locate(c.nodes,target.node,nil,0);c:MoveNode(draggingNode,parent,idx) end;break
+         end
+        end
+       end
+      end},{DragThreshold=7})
+     end
+    end
+    entry.treeArrow.frame.Position=UDim2.new(0,indent,.5,0);entry.treeArrow:Set(n.children and ((expanded[n] or c.query~="") and "chevron-down" or "chevron-right") or nil)
+    entry.treeIcon.frame.Position=UDim2.new(0,indent+19,.5,0);entry.treeIcon:Set(n.icon or (n.children and "folder" or "file-code"))
+    local left=indent+(ui.iconSize or 16)+14;entry.treeLabel.Position=offset(left,0);entry.treeLabel.Size=UDim2.new(1,-left-4,1,0);entry.treeLabel.Text=label(n)
+    ui:_paint(entry.button,"BackgroundColor3",c.selected==n and "toolbar" or "field");ui:_paint(entry.treeLabel,"TextColor3",c.selected==n and "accent" or "text")
+   end})
+  return c
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.AdvancedDataTable=true;c.AdvancedTreeView=true;return c end
+end
+
+-- v2.7.0: MenuBar, Toolbar & PropertyGrid
+do
+ NExisUI.VERSION="2.7.0"
+ local function strip(ui,parent,actions,options)
+  options=options or {};local scroll=ui:_scroll(parent,{Size=UDim2.fromScale(1,1),ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2})
+  local lane=list(scroll,4,Enum.FillDirection.Horizontal);local c={Parent=parent,Scroll=scroll,buttons={},items={}}
+  local function canvas() scroll.CanvasSize=offset(lane.AbsoluteContentSize.X+4,0) end
+  lane:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(canvas)
+  function c:SetEnabled(id,enabled)
+   local item=self.items[id];if not item then return false end;item.disabled=enabled==false
+   local b=self.buttons[id];b.AutoButtonColor=not item.disabled;b.Selectable=not item.disabled;ui:_paint(b,"TextColor3",item.disabled and "muted" or "text");return true
+  end
+  function c:GetChecked(id) local a=self.items[id];return a and a.checked end
+  function c:SetChecked(id,value,silent)
+   local a=self.items[id];if not a or a.checked==nil then return false end
+   a.checked=value==true;local b=self.buttons[id]
+   ui:_paint(b,"BackgroundColor3",a.checked and "accent" or "field");ui:_paint(b,"TextColor3",a.checked and "ink" or "text")
+   if not silent then call(a.onChange,a.checked) end;return true
+  end
+  local built={}
+  function c:SetActions(nextActions)
+   for _,obj in ipairs(built) do if obj.Parent then discard(ui,obj) end end;table.clear(built);table.clear(self.buttons);table.clear(self.items)
+   for i,source in ipairs(nextActions or {}) do
+    local a=copyDict(source);local id=a.id or a.Id or i
+    if a.separator then
+     local separator=ui:_frame(scroll,{Size=offset(1,26),LayoutOrder=i},"border");table.insert(built,separator)
+    elseif not self.items[id] then
+     local label=tostring(a.text or a.label or a[1] or "");local only=a.iconOnly==true and a.icon~=nil
+     local width=only and 30 or math.max(52,#label*8+(a.icon and 28 or 16)+(a.children and 14 or 0))
+     local b=ui:_button(scroll,label,{Size=offset(width,28),LayoutOrder=i});table.insert(built,b)
+     self.items[id]=a;self.buttons[id]=b
+     if a.icon then ui:BindIcon(b,a.icon,{only=only}) end
+     if a.children then
+      local arrow=ui:CreateGlyph(b,"chevron-down",{position=UDim2.new(1,-10,.5,0),size=12})
+      if only then arrow.frame.Visible=false end
+      local binding=ui.iconBindings and ui.iconBindings[b];if binding and binding.label then binding.label.Size=UDim2.new(1,-(ui.iconSize or 16)-28,1,0) end
+     end
+     if a.tooltip or only then ui:Tooltip(b,a.tooltip or label) end
+     if a.disabled then self:SetEnabled(id,false) elseif a.checked~=nil then self:SetChecked(id,a.checked,true) end
+     b.Activated:Connect(function()
+      if a.disabled then return end
+      if a.children then
+       if ui.controlPopup and ui.controlPopup.anchor==b then ui:ClosePopup("closed")
+       else local children=a.children;if type(children)=="function" then local ok,result=pcall(children);children=ok and result or {} end
+        ui:OpenPopup(b,children,{Width=a.width or 230,MaxHeight=320})
+       end
+      elseif a.checked~=nil then c:SetChecked(id,not a.checked);call(a.callback,a.checked)
+      else call(a.callback or a[2]) end
+     end)
+    end
+   end
+   canvas();return self
+  end
+  c:SetActions(actions);return c
+ end
+ function Panel:Toolbar(actions,options) local row=self:_row(32);return row,strip(self.ui,row,actions,options) end
+ function Panel:ActionToolbar(actions,options) local _,controller=self:Toolbar(actions,options);return controller end
+ function Panel:MenuBar(menus) local row=self:_row(32);return strip(self.ui,row,menus) end
+ function NExisUI:MenuBar(menus)
+  if self.globalMenuBar then self.globalMenuBar:SetActions(menus);return self.globalMenuBar end
+  local frame=self:_frame(self.main,{Name="NExisUIMenuBar",Size=size(0,32)},"toolbar")
+  local c=strip(self,frame,menus);self.globalMenuBar=c
+  function c:SetVisible(on) frame.Visible=on~=false;self.UI:_applyChrome();return self end
+  c.UI=self;self:_applyChrome();return c
+ end
+ local oldChrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome()
+  if self.applyingWindowChrome or self.unloaded then return end
+  oldChrome(self)
+  local menu=self.globalMenuBar and self.globalMenuBar.Parent
+  if not menu or not menu.Parent or not menu.Visible or not self.appearance then return end
+  local bar=self.titleBar.Parent;local y=bar.Position.Y.Offset+bar.Size.Y.Offset+3
+  menu.Position=UDim2.new(bar.Position.X.Scale,bar.Position.X.Offset,0,y);menu.Size=UDim2.new(bar.Size.X.Scale,bar.Size.X.Offset,0,32)
+  local function shift(obj,shrink)
+   local p,s=obj.Position,obj.Size;obj.Position=UDim2.new(p.X.Scale,p.X.Offset,p.Y.Scale,p.Y.Offset+35)
+   if shrink then obj.Size=UDim2.new(s.X.Scale,s.X.Offset,s.Y.Scale,s.Y.Offset-35) end
+  end
+  local top=self.appearance.navigation=="Top"
+  shift(self.tabList,not top);shift(self.workspace,true)
+  if top then shift(self.pinnedList,false);shift(self.navigationOverflow,false);shift(self.pinnedOverflow,false) end
+ end
+ local function normalize(p,value)
+  local kind=p.Type
+  if kind=="number" then local v=tonumber(value);if not v or v~=v or math.abs(v)==math.huge then return nil end
+   local lo,hi=finite(p.Min,-1e9),finite(p.Max,1e9);return math.clamp(v,lo,math.max(lo,hi))
+  elseif kind=="boolean" then return value==true
+  elseif kind=="enum" then return table.find(p.Options or {},value) and value or nil
+  elseif kind=="color" then
+   if typeof(value)=="Color3" then return value end
+   local h=type(value)=="string" and value:gsub("^#","") or ""
+   if h:match("^%x%x%x%x%x%x$") then return Color3.fromRGB(tonumber(h:sub(1,2),16),tonumber(h:sub(3,4),16),tonumber(h:sub(5,6),16)) end
+   return nil
+  end
+  return tostring(value or "")
+ end
+ local function stringify(value)
+  if typeof(value)=="Color3" then return string.format("#%02X%02X%02X",math.floor(value.R*255+.5),math.floor(value.G*255+.5),math.floor(value.B*255+.5)) end
+  return tostring(value==nil and "" or value)
+ end
+ function Panel:PropertyGrid(properties,callback,options)
+  options=options or {};local ui=self.ui;local c={items={},values={},editors={}};local group
+  function c:Get(id) return self.values[id] end
+  function c:GetValues() return copyDict(self.values) end
+  function c:Set(id,value,silent)
+   local p=self.items[id];if not p then return false end
+   local v=normalize(p,value);if v==nil then return false end
+   local changed=self.values[id]~=v;self.values[id]=v
+   local e=self.editors[id];if e then e.render(v) end
+   if changed and not silent then call(p.OnChange,v);call(callback,id,v) end;return true
+  end
+  function c:SetValues(values,silent) for id,v in pairs(values or {}) do self:Set(id,v,silent) end;return self end
+  function c:SetReadOnly(id,value)
+   local p,e=self.items[id],self.editors[id];if not p then return false end;p.ReadOnly=value==true
+   if e and e.box then e.box.TextEditable=not p.ReadOnly end;return true
+  end
+  for i,source in ipairs(properties or {}) do
+   local p=copyDict(source);p.Id=p.Id or i;p.Type=string.lower(p.Type or "string")
+   if not c.items[p.Id] then
+    c.items[p.Id]=p
+    if p.Group and p.Group~=group then group=p.Group;self:Label(tostring(group));self:Separator() end
+    local row=self:_row(30);local label=ui:_text(row,p.Label or tostring(p.Id),{Size=UDim2.new(.47,-3,1,0)},"muted")
+    local e={}
+    if p.Type=="boolean" or p.Type=="enum" then
+     local b=ui:_button(row,"",{Position=UDim2.fromScale(.47,0),Size=UDim2.new(.53,0,1,0)})
+     local t=ui:_text(b,"",{Position=offset(6,0),Size=size(-26,30)})
+     local glyph=ui:CreateGlyph(b,nil,{position=UDim2.new(1,-14,.5,0),size=14})
+     e.render=function(v) t.Text=p.Type=="boolean" and (v and "Enabled" or "Disabled") or stringify(v);glyph:Set(p.Type=="boolean" and (v and "check" or nil) or "chevron-down") end
+     b.Activated:Connect(function()
+      if p.ReadOnly then return end
+      if p.Type=="boolean" then c:Set(p.Id,not c:Get(p.Id))
+      else local entries={};for _,v in ipairs(p.Options or {}) do table.insert(entries,{text=tostring(v),radio=true,checked=function() return c:Get(p.Id)==v end,callback=function() c:Set(p.Id,v) end}) end;ui:OpenPopup(b,entries) end
+     end)
+    else
+     local box=make("TextBox",{Text="",ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,TextEditable=not p.ReadOnly,TextXAlignment=Enum.TextXAlignment.Left,Position=UDim2.fromScale(.47,0),Size=UDim2.new(.53,0,1,0)},row)
+     ui:_paint(box,"BackgroundColor3","field");ui:_paint(box,"TextColor3","text");ui:_stroke(box);inset(box,6)
+     e.box=box;e.render=function(v) box.Text=stringify(v) end
+     box.FocusLost:Connect(function() if p.ReadOnly or not c:Set(p.Id,box.Text) then e.render(c:Get(p.Id)) end end)
+    end
+    c.editors[p.Id]=e
+    local initial=p.Value;if initial==nil then initial=p.Type=="boolean" and false or p.Type=="number" and 0 or p.Type=="enum" and (p.Options or {})[1] or p.Type=="color" and Color3.new(0,0,0) or "" end
+    c:Set(p.Id,initial,true)
+   end
+  end
+  return c
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.MenuBar=true;c.ActionToolbar=true;c.PropertyGrid=true;return c end
+end
+
+-- v2.8.0: Advanced Docking
+do
+ NExisUI.VERSION="2.8.0"
+ function Panel:MoveToTab(target,options)
+  options=options or {};local ui,from=self.ui,self.tab
+  if type(target)=="string" then target=ui:GetTab(target) end
+  if self.destroyed or self.fullscreenState or not target or target.destroyed or target.ui~=ui or target==from then return false,"Invalid destination tab" end
+  if target.byId[self.id] then return false,"Destination contains this panel ID" end
+  if #target.panels>=64 then return false,"Destination panel limit reached" end
+  local index=table.find(from.panels,self);if not index then return false,"Panel is not registered" end
+  ui:_cancelGesture()
+  if self.floatingGroup then self.floatingGroup:Remove(self) end
+  self.frame.Parent=target.floating;self.frame.Visible=false
+  from.tree=Tree.remove(from.tree,self.id);from.byId[self.id]=nil;table.remove(from.panels,index)
+  if from.railButtons[self] then discard(ui,from.railButtons[self]);from.railButtons[self]=nil end
+  self.tab=target;target.byId[self.id]=self;table.insert(target.panels,self)
+  self.external=nil;self.autoHidden=false;self.peek=false
+  self.side=validSide(options.Side or self.lastSide or "center","center")
+  if self.side=="floating" then self.side="center" end;self.lastSide=self.side
+  target:_attach(self,self.side);self:_refresh();from:_layout();target:_layout()
+  if options.Select~=false then ui:SelectTab(target) end
+  ui:ResetHistory();ui:Emit("panel.tabChanged",self,from,target)
+  return true
+ end
+ function NExisUI:FindDockTabTarget(at,panel)
+  if not self.visible or self.locked or panel.dockable==false then return nil end
+  for _,tab in ipairs(self.tabs) do
+   if tab~=panel.tab and not tab.destroyed and not tab.byId[panel.id] and tab.button.Visible and (not tab.navRow or tab.navRow.Visible) then
+    local scroll=(tab.navGroup and tab.navGroup.pinned or tab.pinned) and self.pinnedList or self.tabList
+    local mp,ms=self.main.AbsolutePosition,self.main.AbsoluteSize
+    local sp,ss=scroll.Position,scroll.Size
+    local sx,sy=mp.X+sp.X.Scale*ms.X+sp.X.Offset,mp.Y+sp.Y.Scale*ms.Y+sp.Y.Offset
+    local sw,sh=ss.X.Scale*ms.X+ss.X.Offset,ss.Y.Scale*ms.Y+ss.Y.Offset
+    local p,s=tab.button.AbsolutePosition,tab.button.AbsoluteSize
+    if at.X>=sx and at.X<=sx+sw and at.Y>=sy and at.Y<=sy+sh and at.X>=p.X and at.X<=p.X+s.X and at.Y>=p.Y and at.Y<=p.Y+s.Y then return tab end
+   end
+  end
+ end
+ function NExisUI:_showDockTabPreview(target)
+  self:_ensureExternalLayer()
+  local p=target.button.AbsolutePosition-self.root.AbsolutePosition;local s=target.button.AbsoluteSize
+  self.externalPreview.Position=offset(p.X,p.Y);self.externalPreview.Size=offset(s.X,s.Y);self.externalPreviewText.Text="MOVE";self.externalPreview.Visible=true
+ end
+ function NExisUI:FindDockWindowTarget(at,panel)
+  local manager=self.manager
+  if not manager or not panel.factoryId or not manager.factories[panel.factoryId] or panel.dockable==false then return nil end
+  local p,s=self.main.AbsolutePosition,self.main.AbsoluteSize
+  if self.visible and at.X>=p.X and at.X<=p.X+s.X and at.Y>=p.Y and at.Y<=p.Y+s.Y then return nil end
+  for i=#manager.order,1,-1 do
+   local dest=manager.windows[manager.order[i]]
+   if dest and dest~=self and dest.visible and not dest.unloaded and dest.current and not dest.locked then
+    local q,w=dest.workspace.AbsolutePosition,dest.workspace.AbsoluteSize
+    if at.X>=q.X and at.X<=q.X+w.X and at.Y>=q.Y and at.Y<=q.Y+w.Y and not dest.current.byId[panel.id] then return dest,dest.current end
+   end
+  end
+ end
+ function NExisUI:_showDockWindowPreview(dest)
+  self:_ensureExternalLayer();local p=dest.workspace.AbsolutePosition-self.root.AbsolutePosition;local s=dest.workspace.AbsoluteSize
+  self.externalPreview.Position=offset(p.X,p.Y);self.externalPreview.Size=offset(s.X,s.Y);self.externalPreviewText.Text="TRANSFER";self.externalPreview.Visible=true
+ end
+ function NExisUI:SetDockSnapDistance(n) self.dockSnapDistance=bounded(n,12,0,40);return self end
+ function NExisUI:_snapFloatingRect(panel,x,y)
+  local distance=self.dockSnapDistance or 12;if distance<=0 then return x,y end
+  local w,h=panel.floatW,panel.collapsed and HEADER or panel.floatH
+  local bestX,bestY=distance+1,distance+1
+  local function fx(v) local d=math.abs(x-v);if d<=distance and d<bestX then x=v;bestX=d end end
+  local function fy(v) local d=math.abs(y-v);if d<=distance and d<bestY then y=v;bestY=d end end
+  for _,tab in ipairs(self.tabs) do for _,other in ipairs(tab.panels) do
+   if other~=panel and other.external and other.external.mode=="floating" and not other.destroyed and (not panel.floatingGroup or other.floatingGroup~=panel.floatingGroup) then
+    local rect=self:_externalRect(other,other.external)
+    if rect then
+     if y<rect.y+rect.h+distance and y+h>rect.y-distance then fx(rect.x-w-4);fx(rect.x+rect.w+4);fx(rect.x) end
+     if x<rect.x+rect.w+distance and x+w>rect.x-distance then fy(rect.y-h-4);fy(rect.y+rect.h+4);fy(rect.y) end
+    end
+   end
+  end end
+  return x,y
+ end
+ function Panel:SetAlwaysOnTop(value)
+  self.alwaysOnTop=value==true;if self.side=="floating" then self.ui:_raise(self) end;return self
+ end
+ function Panel:IsAlwaysOnTop() return self.alwaysOnTop==true end
+ local oldRaise=NExisUI._raise
+ function NExisUI:_raise(panel)
+  oldRaise(self,panel)
+  for _,tab in ipairs(self.tabs) do for _,p in ipairs(tab.panels) do
+   if p.side=="floating" and p.alwaysOnTop then p.frame.ZIndex=2000+(p==panel and 1 or 0) end
+  end end
+ end
+ local Group={};Group.__index=Group
+ function Group:Remove(panel)
+  local i=table.find(self.panels,panel);if not i then return false end;table.remove(self.panels,i);panel.floatingGroup=nil;return true
+ end
+ function Group:Add(panel)
+  if panel.ui~=self.ui or panel.destroyed or not panel.external or panel.external.mode~="floating" or panel.fullscreenState then return false end
+  if panel.floatingGroup==self then return true end;if panel.floatingGroup then panel.floatingGroup:Remove(panel) end
+  panel.floatingGroup=self;table.insert(self.panels,panel);return true
+ end
+ function Group:_snapshot()
+  local out={};for _,p in ipairs(self.panels) do if p.external then out[p]={x=p.external.x,y=p.external.y} end end;return out
+ end
+ function Group:_restore(snapshot)
+  for p,point in pairs(snapshot or {}) do if p.external and p.floatingGroup==self then p.external.x=point.x;p.external.y=point.y;self.ui:_placeExternal(p) end end
+ end
+ function Group:_follow(leader,snapshot)
+  local base=snapshot and snapshot[leader]
+  if not base or not leader.external then return end
+  local dx,dy=leader.external.x-base.x,leader.external.y-base.y
+  for p,start in pairs(snapshot) do if p~=leader and p.floatingGroup==self and p.external then p.external.x=start.x+dx;p.external.y=start.y+dy;self.ui:_placeExternal(p) end end
+ end
+ function Group:MoveBy(dx,dy)
+  dx,dy=finite(dx,0),finite(dy,0)
+  for _,p in ipairs(self.panels) do if p.external then p.external.x=p.external.x+dx;p.external.y=p.external.y+dy;self.ui:_placeExternal(p) end end;return self
+ end
+ function Group:SetAlwaysOnTop(value) for _,p in ipairs(self.panels) do p:SetAlwaysOnTop(value) end;return self end
+ function Group:Destroy() for i=#self.panels,1,-1 do self:Remove(self.panels[i]) end end
+ function NExisUI:CreateFloatingGroup(panels)
+  local group=setmetatable({ui=self,panels={}},Group)
+  for _,p in ipairs(panels or {}) do group:Add(p) end;return group
+ end
+ function Panel:ToggleFullscreen()
+  if self.destroyed then return false end;local ui,t=self.ui,self.tab
+  if self.fullscreenState then
+   local saved=self.fullscreenState;self.fullscreenState=nil
+   self.floatW,self.floatH=saved.w,saved.h;self.collapsed=saved.collapsed
+   if saved.external then self:_setExternal(saved.external,saved.w,saved.h)
+   elseif saved.side=="floating" then self:Float(saved.x,saved.y,saved.w,saved.h);if saved.auto then self:SetAutoHide(true) end
+   else
+    self:Dock(saved.side)
+    -- Restoring the original split tree is safe only when its remaining structure is unchanged.
+    local remaining=Tree.remove(Tree.copy(saved.tree),self.id)
+    local current=Tree.remove(Tree.copy(t.tree),self.id)
+    if fingerprint({tree=remaining})==fingerprint({tree=current}) then t.tree=Tree.copy(saved.tree);t:_layout() end
+   end
+   self:SetAlwaysOnTop(saved.top);self:_refresh();return true
+  end
+  if self.floatingGroup then self.floatingGroup:Remove(self) end
+  self.fullscreenState={side=self.side,external=self.external and copyDict(self.external),x=self.x,y=self.y,w=self.floatW,h=self.floatH,
+   collapsed=self.collapsed,auto=self.autoHidden,top=self.alwaysOnTop==true,tree=Tree.copy(t.tree)}
+  self.collapsed=false;local v=ui.root.AbsoluteSize
+  self:Detach(0,0,v.X,v.Y);self:SetAlwaysOnTop(true);self:_refresh();return true
+ end
+ function Panel:IsFullscreen() return self.fullscreenState~=nil end
+ local oldPlace=NExisUI._placeExternal
+ function NExisUI:_placeExternal(p)
+  if p.fullscreenState and p.external then local v=self.root.AbsoluteSize;p.floatW=v.X;p.floatH=v.Y;p.external.x=0;p.external.y=0 end
+  return oldPlace(self,p)
+ end
+ local oldSetExternal=Panel._setExternal
+ function Panel:_setExternal(state,...)
+  if self.floatingGroup and state.mode~="floating" then self.floatingGroup:Remove(self) end
+  return oldSetExternal(self,state,...)
+ end
+ for _,method in ipairs({"Dock","Float","Split"}) do
+  local previous=Panel[method]
+  Panel[method]=function(self,...)
+   if self.fullscreenState then self:ToggleFullscreen() end
+   if self.floatingGroup then self.floatingGroup:Remove(self) end
+   return previous(self,...)
+  end
+ end
+ local oldDestroy=Panel.Destroy
+ function Panel:Destroy() if self.floatingGroup then self.floatingGroup:Remove(self) end;self.fullscreenState=nil;return oldDestroy(self) end
+ function Panel:ShowDockMenu(position)
+  local selfPanel=self;local entries={
+   {text="Fullscreen / restore",icon="maximize-2",callback=function() selfPanel:ToggleFullscreen() end},
+   {text="Always on top",checked=function() return selfPanel:IsAlwaysOnTop() end,onChange=function(v) selfPanel:SetAlwaysOnTop(v) end},
+   {text="Float",icon="external-link",callback=function() if selfPanel.fullscreenState then selfPanel:ToggleFullscreen() end;selfPanel:Detach() end},
+  }
+  local destinations={}
+  for _,tab in ipairs(self.ui.tabs) do if tab~=self.tab and not tab.byId[self.id] then local t=tab;table.insert(destinations,{text=navLabel(t),callback=function() selfPanel:MoveToTab(t) end}) end end
+  table.insert(entries,{text="Move to tab",children=destinations,disabled=#destinations==0})
+  return self.ui:OpenContextMenu(self.header,entries,position)
+ end
+ local oldDock=Tab.Dock
+ function Tab:Dock(...)
+  local p=oldDock(self,...)
+  if not p.advancedDockMenu then
+   p.advancedDockMenu=true;p.header.InputBegan:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton2 and not (self.ui.contextMenus and self.ui.contextMenus[p.header]) then p:ShowDockMenu(pointer(input)) end
+   end)
+  end
+  return p
+ end
+ local oldApply=NExisUI.ApplyLayout
+ function NExisUI:ApplyLayout(data)
+  local valid,err=NExisUI.ValidateLayout(data);if not valid then return false,err end
+  for _,tab in ipairs(self.tabs) do for _,p in ipairs(tab.panels) do
+   if p.fullscreenState then p.fullscreenState=nil end
+   if p.floatingGroup then p.floatingGroup:Remove(p) end
+  end end
+  return oldApply(self,data)
+ end
+ local oldNew=NExisUI.new
+ function NExisUI.new(options) local ui=oldNew(options);ui.stackTabDrag=not (options and options.stackTabDrag==false);ui:SetDockSnapDistance(options and options.dockSnapDistance or 12);return ui end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.AdvancedDocking=true;return c end
+end
+
+-- v2.9.0: Custom Widget Styling
+do
+ NExisUI.VERSION="2.9.0"
+ local Style={};Style.__index=Style
+ local function color(value)
+  if typeof(value)=="Color3" then return value end
+  if type(value)=="string" then local h=value:gsub("^#","");if h:match("^%x%x%x%x%x%x$") then return Color3.fromRGB(tonumber(h:sub(1,2),16),tonumber(h:sub(3,4),16),tonumber(h:sub(5,6),16)) end end
+ end
+ local function textObject(o) return o:IsA("TextButton") or o:IsA("TextLabel") or o:IsA("TextBox") end
+ local function capture(handle,obj,prop)
+  local saved=handle.original[obj];if not saved then saved={};handle.original[obj]=saved end
+  if not saved[prop] then local ok,v=pcall(function() return obj[prop] end);if ok then saved[prop]={value=v} end end
+ end
+ local function set(handle,obj,prop,value)
+  if value~=nil then capture(handle,obj,prop);pcall(function() obj[prop]=value end) end
+ end
+ local function restore(handle)
+  for obj,props in pairs(handle.original) do
+   if obj.Parent then for key,data in pairs(props) do
+    local ui=handle.ui;local value=data.value;local token=ui.colors[obj] and ui.colors[obj][key]
+    if token then value=ui.palette[token]
+    elseif key=="TextSize" and ui.baseText and ui.baseText[obj] then value=math.max(9,math.floor(ui.baseText[obj]*(ui.fontScale or 1)+.5))
+    elseif key=="BackgroundTransparency" and ui.appearanceObjects and ui.appearanceObjects[obj] and ui.appearanceObjects[obj].idle~=nil then value=ui.appearanceObjects[obj].idle
+    elseif obj:IsA("UIStroke") and ui.appearanceObjects and ui.appearanceObjects[obj] then
+     if key=="Thickness" then value=ui.appearance.borderWidth elseif key=="Enabled" then value=ui.appearance.borderWidth>0 end
+    end
+    pcall(function() obj[key]=value end)
+   end else handle.original[obj]=nil end
+  end
+ end
+ local function resolve(h)
+  local style=copyDict(h.style);local states=h.style.States or {}
+  local function overlay(name) for k,v in pairs(type(states[name])=="table" and states[name] or {}) do style[k]=v end end
+  overlay("Normal")
+  if h.selected then overlay("Selected") end
+  if h.hovered then overlay("Hover") end
+  if h.focused then overlay("Focused") end
+  if h.pressed then overlay("Pressed") end
+  if h.disabled then overlay("Disabled") end
+  return style
+ end
+ function Style:Refresh()
+  if self.destroyed or not self.target.Parent or self.applying then return self end
+  self.applying=true
+  -- Reset properties changed by a previous state before applying this state.
+  restore(self)
+  local ui,obj=self.ui,self.target;local s=resolve(self)
+  set(self,obj,"BackgroundColor3",color(s.BackgroundColor))
+  if s.BackgroundTransparency~=nil then set(self,obj,"BackgroundTransparency",bounded(s.BackgroundTransparency,0,0,1)) end
+  local texts={};if textObject(obj) then table.insert(texts,obj) end
+  for _,child in ipairs(obj:GetDescendants()) do if textObject(child) then table.insert(texts,child) end end
+  for _,t in ipairs(texts) do
+   set(self,t,"TextColor3",color(s.TextColor))
+   if s.FontSize~=nil then set(self,t,"TextSize",math.floor(bounded(s.FontSize,14,9,48)+.5)) end
+   if s.Font~=nil then set(self,t,"Font",s.Font) end
+  end
+  if s.IconColor then for _,child in ipairs(obj:GetDescendants()) do if child:IsA("ImageLabel") then set(self,child,"ImageColor3",color(s.IconColor)) end end end
+  if s.BorderRadius~=nil then
+   local corner=obj:FindFirstChildOfClass("UICorner")
+   if not corner then corner=make("UICorner",{CornerRadius=UDim.new(0,0)},obj);table.insert(self.created,corner) end
+   set(self,corner,"CornerRadius",UDim.new(0,bounded(s.BorderRadius,0,0,32)))
+  end
+  if s.BorderWidth~=nil or s.BorderColor~=nil then
+   local stroke=obj:FindFirstChildOfClass("UIStroke")
+   if not stroke then stroke=ui:_stroke(obj);table.insert(self.created,stroke) end
+   if s.BorderWidth~=nil then local w=bounded(s.BorderWidth,1,0,8);set(self,stroke,"Thickness",w);set(self,stroke,"Enabled",w>0) end
+   set(self,stroke,"Color",color(s.BorderColor))
+  end
+  if s.Padding~=nil then
+   local pad=obj:FindFirstChildOfClass("UIPadding")
+   if not pad then pad=make("UIPadding",{},obj);table.insert(self.created,pad) end
+   local d=UDim.new(0,bounded(s.Padding,0,0,32))
+   for _,k in ipairs({"PaddingLeft","PaddingRight","PaddingTop","PaddingBottom"}) do set(self,pad,k,d) end
+  end
+  if s.Height~=nil then
+   local row=self.heightTarget or obj;local z=row.Size
+   set(self,row,"Size",UDim2.new(z.X.Scale,z.X.Offset,0,bounded(s.Height,30,18,240)))
+  end
+  if obj:IsA("GuiButton") or obj:IsA("TextButton") or obj:IsA("ImageButton") then
+   if self.disabled then set(self,obj,"Selectable",false);set(self,obj,"Interactable",false) end
+  end
+  self.applying=false;return self
+ end
+ function Style:SetStyle(style) self.style=copyDict(style or {});return self:Refresh() end
+ function Style:SetState(name,value)
+  local map={Selected="selected",Hover="hovered",Pressed="pressed",Focused="focused",Disabled="disabled"}
+  if not map[name] then return false end;self[map[name]]=value==true;self:Refresh();return true
+ end
+ function Style:SetEnabled(v)
+  self.disabled=v==false
+  if self.control and self.control.SetEnabled then self.control:SetEnabled(not self.disabled) end
+  return self:Refresh()
+ end
+ function Style:Destroy()
+  if self.destroyed then return end;self.destroyed=true
+  for _,c in ipairs(self.connections) do c:Disconnect() end
+  if self.ui.widgetStyles then self.ui.widgetStyles[self.target]=nil end
+  restore(self);for _,o in ipairs(self.created) do if o.Parent then discard(self.ui,o) end end
+  if self.target.Parent then
+   local ui=self.ui
+   for o in pairs(self.original) do if o.Parent then
+    for p,token in pairs(ui.colors[o] or {}) do o[p]=ui.palette[token] end
+    local a=ui.appearanceObjects and ui.appearanceObjects[o];if a then a.lastRadius=nil;ui:_applyAppearanceObject(o,a) end
+    if ui.baseText and ui.baseText[o] then o.TextSize=math.max(9,math.floor(ui.baseText[o]*(ui.fontScale or 1)+.5)) end
+   end end
+  end
+  table.clear(self.original);table.clear(self.created)
+ end
+ function NExisUI:StyleWidget(target,style)
+  local control
+  if type(target)=="table" and not target.IsA then control=target;target=control.Button or control.Box or control.Row end
+  assert(target and target:IsA("GuiObject") and target:IsDescendantOf(self.root),"Invalid style target")
+  assert(type(style)=="table","Expected style table")
+  self.widgetStyles=self.widgetStyles or {}
+  local h=self.widgetStyles[target];if h then return h:SetStyle(style) end
+  h=setmetatable({ui=self,target=target,control=control,style=copyDict(style),original={},created={},connections={},heightTarget=control and control.Row or nil},Style)
+  self.widgetStyles[target]=h
+  local function bind(signal,fn) if signal then table.insert(h.connections,signal:Connect(fn)) end end
+  bind(target.MouseEnter,function() h:SetState("Hover",true) end);bind(target.MouseLeave,function() h:SetState("Hover",false);h:SetState("Pressed",false) end)
+  bind(target.InputBegan,function(input) if starts(input) then h:SetState("Pressed",true) end end)
+  bind(target.InputEnded,function(input) if starts(input) then h:SetState("Pressed",false) end end)
+  bind(target.SelectionGained,function() h:SetState("Focused",true) end);bind(target.SelectionLost,function() h:SetState("Focused",false) end)
+  if target:IsA("TextBox") then bind(target.Focused,function() h:SetState("Focused",true) end);bind(target.FocusLost,function() h:SetState("Focused",false) end) end
+  bind(target.Destroying,function() h:Destroy() end)
+  return h:Refresh()
+ end
+ function NExisUI:GetWidgetStyle(target) return self.widgetStyles and self.widgetStyles[target] end
+ local function refreshStyles(ui)
+  for _,h in pairs(ui.widgetStyles or {}) do if h.target.Parent then
+   -- Base properties may have changed with the global theme/appearance; semantic
+   -- defaults are restored when the override is removed.
+   h:Refresh()
+  end end
+ end
+ local oldTheme=NExisUI.SetTheme
+ function NExisUI:SetTheme(...) local a,b=oldTheme(self,...);refreshStyles(self);return a,b end
+ local oldAppearance=NExisUI._applyAppearance
+ function NExisUI:_applyAppearance() oldAppearance(self);refreshStyles(self) end
+ local oldFont=NExisUI.SetFontScale
+ function NExisUI:SetFontScale(...) local r=oldFont(self,...);refreshStyles(self);return r end
+ local oldIcons=NExisUI._refreshIcons
+ function NExisUI:_refreshIcons() oldIcons(self);refreshStyles(self) end
+ local oldButton=Panel.Button
+ function Panel:Button(text,callback,style,icon)
+  if type(style)~="table" then return oldButton(self,text,callback,style,icon) end
+  local h
+  local b=oldButton(self,text,function() if not h or not h.disabled then call(callback) end end,style.Variant,style.Icon or icon)
+  h=self.ui:StyleWidget(b,style);h.heightTarget=b.Parent;h:Refresh()
+  return b,h
+ end
+ function Panel:StyleWidget(target,style) return self.ui:StyleWidget(target,style) end
+ local oldCleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  local all={};for _,h in pairs(self.widgetStyles or {}) do table.insert(all,h) end;for _,h in ipairs(all) do h:Destroy() end
+  return oldCleanup(self)
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.CustomWidgetStyling=true;return c end
+end
+
+
+-- v3.0.0: transactional local state and lifetime-bound subscriptions.
+do
+ NExisUI.VERSION="3.0.0"
+ local Store={};Store.__index=Store
+ local function keyOk(k) return type(k)=="string" and #k>0 and #k<=120 end
+ local function valueOk(v) return v==nil or type(v)=="string" or type(v)=="boolean" or (type(v)=="number" and finite(v,nil)~=nil) end
+ -- Primitive values deliberately prevent unobservable in-place table mutation.
+ function Store:Get(key) return self.values[key] end
+ function Store:Snapshot() return copyDict(self.values) end
+ function Store:Subscribe(key,fn,immediate)
+  assert(not self.closed and (key==nil or keyOk(key)) and type(fn)=="function","Invalid subscription")
+  local c=self.changed:Connect(function(changes,revision)
+   if key==nil then fn(changes,revision)
+   elseif changes[key] then local d=changes[key];fn(d.Value,d.Previous,revision) end
+  end)
+  if immediate then if key==nil then call(fn,{},self.revision) else call(fn,self:Get(key),nil,self.revision) end end
+  return c
+ end
+ function Store:_flush()
+  if self.dispatching or self.depth>0 or self.closed then return end
+  self.dispatching=true;local rounds=0
+  while next(self.pending) and not self.closed do
+   rounds=rounds+1
+   if rounds>64 then table.clear(self.pending);warn("[NExisUI] State notification cycle stopped");break end
+   local changes=self.pending;self.pending={};self.revision=self.revision+1
+   self.changed:Fire(changes,self.revision)
+  end
+  self.dispatching=false
+ end
+ function Store:Set(key,value)
+  if self.closed or not keyOk(key) or not valueOk(value) then return false,"Invalid state value" end
+  if self.values[key]==value then return true end
+  local previous=self.values[key];local d=self.pending[key]
+  if d then previous=d.Previous end
+  self.values[key]=value
+  self.pending[key]=previous~=value and {Previous=previous,Value=value} or nil
+  self:_flush();return true
+ end
+ function Store:Transaction(fn)
+  if self.closed or type(fn)~="function" then return false,"Invalid transaction" end
+  local before,pending=self:Snapshot(),copyDict(self.pending)
+  self.depth=self.depth+1;local ok,err=pcall(fn,self);self.depth=self.depth-1
+  if not ok or err==false then self.values=before;self.pending=pending;return false,ok and "Transaction rejected" or tostring(err) end
+  self:_flush();return true
+ end
+ function Store:Patch(values)
+  if type(values)~="table" then return false,"Expected values table" end
+  for key,v in pairs(values) do if not keyOk(key) or not valueOk(v) then return false,"Invalid state value" end end
+  return self:Transaction(function(s) for key,v in pairs(values) do s:Set(key,v) end end)
+ end
+ function Store:Bind(owner,key,apply)
+  assert(owner and type(apply)=="function","Expected owner and apply callback")
+  local scope=self.ui:CreateScope(owner)
+  local c=self:Subscribe(key,apply,true)
+  scope:Track(c);return scope
+ end
+ function Store:Destroy()
+  if self.closed then return end;self.closed=true;self.changed:Destroy();table.clear(self.pending)
+  self.ui.stateStores[self]=nil
+  if self.name and self.ui.namedStates[self.name]==self then self.ui.namedStates[self.name]=nil end
+ end
+ function NExisUI:CreateState(initial,name)
+  assert(not self.unloaded and not self.releaseClosing and not self.frameworkClosing,"UI unavailable")
+  self.stateStores=self.stateStores or {};self.namedStates=self.namedStates or {}
+  if name~=nil then assert(keyOk(name) and not self.namedStates[name],"Duplicate or invalid state name") end
+  local values={}
+  for k,v in pairs(initial or {}) do assert(keyOk(k) and valueOk(v),"Invalid initial state");values[k]=v end
+  local s=setmetatable({ui=self,name=name,values=values,pending={},depth=0,revision=0,changed=NExisUI.CreateSignal()},Store)
+  self.stateStores[s]=true;if name then self.namedStates[name]=s end;return s
+ end
+ function NExisUI:GetState(name) return self.namedStates and self.namedStates[name] end
+ function NExisUI.ComponentContext:BindState(store,key,apply)
+  assert(store.ui==self.ui,"State belongs to another UI")
+  local c=store:Subscribe(key,apply,true);self:OnCleanup(function() c:Disconnect() end);return c
+ end
+ function Panel:StateLabel(store,key,formatter)
+  assert(store.ui==self.ui,"State belongs to another UI")
+  local label=self:Label("")
+  store:Bind(label,key,function(v) label.Text=tostring(formatter and formatter(v) or (v==nil and "" or v)) end)
+  return label
+ end
+ local old=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  local all={};for s in pairs(self.stateStores or {}) do table.insert(all,s) end;for _,s in ipairs(all) do s:Destroy() end
+  return old(self)
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.ReactiveState=true;return c end
+end
+
+-- v3.1.0: declarative, state-backed forms using native standard controls.
+do
+ NExisUI.VERSION="3.1.0"
+ local Form={};Form.__index=Form
+ local types={text=true,number=true,slider=true,boolean=true,choice=true,readonly=true}
+ local function normalize(f,v)
+  local t=f.Type
+  if t=="number" or t=="slider" then
+   v=finite(tonumber(v),nil);if v==nil then return false,"Expected number" end
+   local lo,hi=finite(f.Min,0),finite(f.Max,100);hi=math.max(lo,hi)
+   local step=math.max(.000001,finite(f.Step,1));v=math.clamp(v,lo,hi)
+   v=v==hi and hi or math.clamp(lo+math.floor((v-lo)/step+.5)*step,lo,hi)
+  elseif t=="boolean" then if type(v)~="boolean" then return false,"Expected boolean" end
+  elseif t=="choice" then if not table.find(f.Options or {},v) then return false,"Unknown option" end
+  else if v==nil then v="" end;if type(v)~="string" then return false,"Expected text" end end
+  if f.Required and v=="" then return false,"Required" end
+  if f.Validate then local ok,accepted,msg=pcall(f.Validate,v);if not ok or accepted==false then return false,tostring(ok and (msg or "Invalid value") or accepted) end end
+  return true,v
+ end
+ local function validateStored(f,v)
+  local ok,normalized=normalize(f,v)
+  if ok and normalized~=v then return false,"Value does not match allowed range, step or type" end
+  return ok,normalized
+ end
+ function Form:Get(id) return self.store:Get(id) end
+ function Form:GetValues() local out={};for _,f in ipairs(self.fields) do out[f.Id]=self:Get(f.Id) end;return out end
+ function Form:GetControl(id) local entry=self.entries[id];return entry and entry.control end
+ function Form:_error(id,msg)
+  local entry=self.entries[id];if not entry then return end
+  entry.error.Text=msg or "";entry.error.Parent.Visible=msg~=nil
+  entry.error.Parent.Size=size(-5,msg and 22 or 0)
+ end
+ function Form:Set(id,value)
+  if self.closed then return false,"Form destroyed" end
+  local f=self.byId[id];if not f or f.Type=="readonly" then return false,"Unknown or read-only field" end
+  local entry=self.entries[id];local ok,v=normalize(f,value)
+  if not ok then entry.invalid=v;self:_error(id,v);return false,v end
+  entry.invalid=nil;self:_error(id,nil)
+  local changed=self.store:Get(id)~=v
+  local success,err=self.store:Set(id,v);if success and not changed then entry.apply(v) end
+  return success,err
+ end
+ function Form:Validate()
+  local errors={}
+  for _,f in ipairs(self.fields) do
+   local entry=self.entries[f.Id];local ok,msg=validateStored(f,self:Get(f.Id))
+   if entry.invalid then ok=false;msg=entry.invalid end
+   self:_error(f.Id,not ok and msg or nil);if not ok then errors[f.Id]=msg end
+  end
+  return next(errors)==nil,errors
+ end
+ function Form:Reset()
+  if self.closed then return false end
+  for _,entry in pairs(self.entries) do entry.invalid=nil end
+  local ok=self.store:Patch(self.defaults)
+  for _,f in ipairs(self.fields) do self.entries[f.Id].apply(self:Get(f.Id)) end
+  self:Validate();return ok
+ end
+ function Form:Submit()
+  if self.closed then return false end
+  local ok,errors=self:Validate();if not ok then return false,errors end
+  call(self.onSubmit,self:GetValues());return true
+ end
+ function Form:Destroy()
+  if self.closed then return end;self.closed=true
+  if self.scope then self.scope:Destroy() end
+  if self.owned then self.store:Destroy() end
+  if self.row.Parent and not self.destroying then discard(self.ui,self.row) end
+ end
+ function Panel:Form(schema,options)
+  options=options or {};assert(type(schema)=="table" and #schema<=100,"Invalid form schema")
+  local ui=self.ui;local fields,byId,defaults={},{},{}
+  for _,raw in ipairs(schema) do
+   local f=copyDict(raw);f.Type=f.Type or "text"
+   assert(type(f.Id)=="string" and #f.Id>0 and #f.Id<=120 and not byId[f.Id] and types[f.Type],"Invalid or duplicate field")
+   if f.Type=="choice" then assert(type(f.Options)=="table" and #f.Options>0,"Choice requires options");for _,v in ipairs(f.Options) do assert(type(v)=="string","Choice options must be text") end end
+   local default=f.Default
+   if default==nil then if f.Type=="boolean" then default=false elseif f.Type=="number" or f.Type=="slider" then default=finite(f.Min,0) elseif f.Type=="choice" then default=f.Options[1] else default="" end end
+   local ok,v=normalize(f,default);assert(ok or (f.Type=="text" and default==""),tostring(v))
+   if ok then defaults[f.Id]=v else defaults[f.Id]="" end;byId[f.Id]=f;table.insert(fields,f)
+  end
+  local store=options.State or ui:CreateState(defaults);assert(store.ui==ui and not store.closed,"Invalid form state")
+  local row=self:_row(1);row.AutomaticSize=Enum.AutomaticSize.Y
+  local inner=ui:_frame(row,{Size=size(0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1})
+  list(inner,4)
+  -- Only row allocation is redirected; slider gesture ownership stays on the real panel.
+  local panel=self
+  local host=setmetatable({ui=ui,items=0},{__index=function(_,k) if k=="body" or k=="tab" then return panel[k] end;return Panel[k] end})
+  function host:_row(h) self.items=self.items+1;return ui:_frame(inner,{Size=size(-5,h),LayoutOrder=self.items,BackgroundTransparency=1}) end
+  local form=setmetatable({ui=ui,row=row,store=store,owned=options.State==nil,fields=fields,byId=byId,defaults=defaults,entries={},onSubmit=options.OnSubmit},Form)
+  form.scope=ui:CreateScope(row)
+  row.Destroying:Connect(function() form.destroying=true;form:Destroy() end)
+  for _,f in ipairs(fields) do
+   local id,label=f.Id,f.Label or f.Id;local value=store:Get(id)
+   if value==nil then value=defaults[id];store:Set(id,value) end
+   
+   local control,apply
+   local function edit(v) form:Set(id,v) end
+   if f.Type=="number" then control=host:InputNumber(label,f.Min,f.Max,value,edit,f.Step)
+   elseif f.Type=="slider" then control=host:Slider(label,f.Min,f.Max,value,edit,f.Step)
+   elseif f.Type=="boolean" then control=host:Checkbox(label,value,edit)
+   elseif f.Type=="choice" then control=host:Dropdown(label,f.Options,value,edit)
+   elseif f.Type=="readonly" then control=host:Label(label..": "..tostring(value));apply=function(v) control.Text=label..": "..tostring(v or "") end
+   else control=host:Input(label,f.Placeholder or "",edit);control.Text=tostring(value or "");apply=function(v) control.Text=tostring(v or "") end end
+   if not apply then apply=function(v) control:Set(v,true) end end
+   local err=host:Label("");ui:_paint(err,"TextColor3","accent");err.Parent.AutomaticSize=Enum.AutomaticSize.None
+   form.entries[id]={control=control,error=err,apply=apply};form:_error(id,nil)
+   form.scope:Track(store:Subscribe(id,function(v)
+    local ok,msg=validateStored(f,v);form.entries[id].invalid=nil;if ok then apply(msg);form:_error(id,nil) else form:_error(id,msg) end
+   end,true))
+  end
+  if options.SubmitText~=false then host:Button(options.SubmitText or "Apply",function() form:Submit() end,"primary") end
+  if options.ResetButton then host:Button("Reset",function() form:Reset() end) end
+  return form
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.DeclarativeForms=true;return c end
+end
+
+-- v3.2.0: interactive node canvas, rendered with retained DrawList primitives.
+do
+ NExisUI.VERSION="3.2.0"
+ local Canvas={};Canvas.__index=Canvas
+ local function coord(v) return math.clamp(finite(v,0),-3000,3000) end
+ function Canvas:WorldToScreen(x,y) return x*self.zoom+self.panX,y*self.zoom+self.panY end
+ function Canvas:ScreenToWorld(x,y) return (x-self.panX)/self.zoom,(y-self.panY)/self.zoom end
+ function Canvas:GetView() return {Zoom=self.zoom,X=self.panX,Y=self.panY} end
+ function Canvas:SetView(zoom,x,y)
+  if self.closed then return false end
+  self.zoom=bounded(zoom,self.zoom,.25,3);self.panX=coord(x);self.panY=coord(y);self:Refresh();return true
+ end
+ function Canvas:ZoomAt(zoom,x,y)
+  local wx,wy=self:ScreenToWorld(x,y);zoom=bounded(zoom,self.zoom,.25,3)
+  return self:SetView(zoom,x-wx*zoom,y-wy*zoom)
+ end
+ function Canvas:GetNode(id) local n=self.byId[id];return n and copyDict(n) end
+ function Canvas:GetNodes() local out={};for _,n in ipairs(self.nodes) do table.insert(out,copyDict(n)) end;return out end
+ function Canvas:GetEdges() local out={};for _,e in ipairs(self.edges) do table.insert(out,copyDict(e)) end;return out end
+ function Canvas:AddNode(spec)
+  if self.closed or type(spec)~="table" or type(spec.Id)~="string" or #spec.Id==0 or #spec.Id>80 or self.byId[spec.Id] or #self.nodes>=80 then return false end
+  local n={Id=spec.Id,Title=tostring(spec.Title or spec.Id),X=coord(spec.X),Y=coord(spec.Y),Width=bounded(spec.Width,128,60,300),Height=bounded(spec.Height,54,28,180)}
+  self.byId[n.Id]=n;table.insert(self.nodes,n);self:Refresh();return true
+ end
+ function Canvas:RemoveNode(id)
+  local n=self.byId[id];if not n then return false end
+  self.byId[id]=nil;table.remove(self.nodes,table.find(self.nodes,n))
+  for i=#self.edges,1,-1 do local e=self.edges[i];if e.From==id or e.To==id then table.remove(self.edges,i) end end
+  if self.selected==id then self.selected=nil;call(self.onSelect,nil) end
+  self:Refresh();return true
+ end
+ function Canvas:ConnectNodes(from,to)
+  if self.closed or from==to or not self.byId[from] or not self.byId[to] or #self.edges>=200 then return false end
+  for _,e in ipairs(self.edges) do if e.From==from and e.To==to then return false end end
+  table.insert(self.edges,{From=from,To=to});self:Refresh();return true
+ end
+ function Canvas:DisconnectNodes(from,to)
+  for i,e in ipairs(self.edges) do if e.From==from and e.To==to then table.remove(self.edges,i);self:Refresh();return true end end;return false
+ end
+ function Canvas:MoveNode(id,x,y,silent)
+  local n=self.byId[id];if not n or self.closed then return false end
+  n.X,n.Y=coord(x),coord(y);self:Refresh()
+  if not silent then call(self.onMove,id,n.X,n.Y) end;return true
+ end
+ function Canvas:Select(id)
+  if id~=nil and not self.byId[id] then return false end
+  if self.selected~=id then self.selected=id;self:Refresh();call(self.onSelect,id) end;return true
+ end
+ function Canvas:GetSelected() return self.selected end
+ function Canvas:HitTest(x,y)
+  local wx,wy=self:ScreenToWorld(x,y)
+  for i=#self.nodes,1,-1 do local n=self.nodes[i];if wx>=n.X and wx<=n.X+n.Width and wy>=n.Y and wy<=n.Y+n.Height then return n.Id end end
+ end
+ function Canvas:Refresh()
+  if self.closed then return end
+  local d=self.draw;local z=self.zoom
+  local w,h=math.min(3000,self.row.AbsoluteSize.X),math.min(2000,self.row.AbsoluteSize.Y)
+  d:Begin()
+  local step=math.max(24,40*z);local gx,gy=self.panX%step,self.panY%step
+  for x=gx,w,step do d:Line(x,0,x,h,{Color="border",Opacity=.35}) end
+  for y=gy,h,step do d:Line(0,y,w,y,{Color="border",Opacity=.35}) end
+  for _,e in ipairs(self.edges) do
+   local a,b=self.byId[e.From],self.byId[e.To]
+   local ax,ay=self:WorldToScreen(a.X+a.Width,a.Y+a.Height/2);local bx,by=self:WorldToScreen(b.X,b.Y+b.Height/2)
+   local mid=(ax+bx)/2;d:Polyline({{ax,ay},{mid,ay},{mid,by},{bx,by}},{Color="muted",Thickness=2})
+  end
+  for _,n in ipairs(self.nodes) do
+   local x,y=self:WorldToScreen(n.X,n.Y);local nw,nh=n.Width*z,n.Height*z
+   if x+nw>=0 and y+nh>=0 and x<=w and y<=h then
+    d:RectFilled(x,y,nw,nh,{Color="field"})
+    d:Rect(x,y,nw,nh,{Color=self.selected==n.Id and "accent" or "border",Thickness=self.selected==n.Id and 2 or 1})
+    d:Text(x+5*z,y,n.Title,{Width=math.max(0,nw-10*z),Height=nh,TextSize=math.clamp(14*z,8,24),Color="text"})
+   end
+  end
+  d:End()
+ end
+ function Canvas:Destroy()
+  if self.closed then return end;self.closed=true;self.scope:Destroy()
+  self.draw:Destroy()
+  if not self.destroying and self.row.Parent then discard(self.ui,self.row) end
+ end
+ function Panel:NodeCanvas(options)
+  options=options or {};local ui=self.ui
+  local row=self:_row(bounded(options.Height,300,80,1200));ui:_paint(row,"BackgroundColor3","background");row.BackgroundTransparency=0
+  local d=ui:CreateDrawList(row,{Limit=1024})
+  local c=setmetatable({ui=ui,row=row,draw=d,nodes={},byId={},edges={},zoom=1,panX=0,panY=0,onMove=options.OnMove,onSelect=options.OnSelect},Canvas)
+  c.scope=ui:CreateScope(row)
+  row.Destroying:Connect(function() c.destroying=true;c:Destroy() end)
+  local hit=d:GetCanvas();local id,sx,sy
+  -- All hit testing goes through one pointer router; no per-node listeners.
+  c.scope:Interact(hit,{
+   OnDown=function(e)
+    id=c:HitTest(e.LocalPosition.X,e.LocalPosition.Y);c:Select(id)
+    local n=id and c.byId[id];sx=n and n.X or c.panX;sy=n and n.Y or c.panY
+   end,
+   OnDrag=function(e)
+    if id then c:MoveNode(id,sx+e.Delta.X/c.zoom,sy+e.Delta.Y/c.zoom,true)
+    else c:SetView(c.zoom,sx+e.Delta.X,sy+e.Delta.Y) end
+   end,
+   OnDragEnd=function(_,cancelled)
+    if cancelled then if id then c:MoveNode(id,sx,sy,true) else c:SetView(c.zoom,sx,sy) end
+    elseif id and c.byId[id] then local n=c.byId[id];call(c.onMove,id,n.X,n.Y) end
+   end
+  },{DragThreshold=3})
+  c.scope:Connect(row:GetPropertyChangedSignal("AbsoluteSize"),function() c:Refresh() end)
+  for _,n in ipairs(options.Nodes or {}) do c:AddNode(n) end
+  for _,e in ipairs(options.Edges or {}) do c:ConnectNodes(e.From,e.To) end
+  c:Refresh();return c
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.NodeCanvas=true;return c end
+end
+
+-- v3.3.0: named in-memory layouts with topology validation and adaptive chrome.
+do
+ NExisUI.VERSION="3.3.0"
+ local function address(p) return {Tab=p.tab.name,Id=p.id} end
+ local function resolve(ui,a) local t=ui:GetTab(a.Tab);return t and t:GetPanel(a.Id) end
+ local function layoutName(name) return type(name)=="string" and #name>0 and #name<=64 end
+ local function clone(value)
+  if type(value)~="table" then return value end;local out={};for k,v in pairs(value) do out[k]=clone(v) end;return out
+ end
+ function NExisUI:SaveLayoutPreset(name)
+  if self.unloaded or not layoutName(name) then return false,"Invalid preset name" end
+  self.layoutPresets=self.layoutPresets or {}
+  local count=0;for _ in pairs(self.layoutPresets) do count=count+1 end
+  if count>=40 and not self.layoutPresets[name] then return false,"Preset limit reached" end
+  local snapshot={Layout=self:GetLayout(),Tabs={},Panels={},Groups={}}
+  local groups={}
+  for _,t in ipairs(self.tabs) do
+   table.insert(snapshot.Tabs,t.name)
+   for _,p in ipairs(t.panels) do
+    if p:IsFullscreen() then return false,"Restore fullscreen docks before saving a preset" end
+    local a=address(p);a.AlwaysOnTop=p:IsAlwaysOnTop();table.insert(snapshot.Panels,a)
+    if p.floatingGroup and not groups[p.floatingGroup] then
+     groups[p.floatingGroup]=true;local members={}
+     for _,member in ipairs(p.floatingGroup.panels) do table.insert(members,address(member)) end
+     if #members>1 then table.insert(snapshot.Groups,members) end
+    end
+   end
+  end
+  self.layoutPresets[name]=clone(snapshot);return true
+ end
+ function NExisUI:GetLayoutPresets()
+  local names={};for n in pairs(self.layoutPresets or {}) do table.insert(names,n) end;table.sort(names);return names
+ end
+ function NExisUI:GetLayoutPreset(name)
+  local preset=self.layoutPresets and self.layoutPresets[name];return preset and clone(preset)
+ end
+ function NExisUI:DeleteLayoutPreset(name)
+  if not self.layoutPresets or not self.layoutPresets[name] then return false end;self.layoutPresets[name]=nil;return true
+ end
+ function NExisUI:LoadLayoutPreset(name)
+  local p=self:GetLayoutPreset(name);if not p or self.unloaded then return false,"Unknown preset" end
+  if #p.Tabs~=#self.tabs then return false,"Tab topology changed" end
+  for _,t in ipairs(p.Tabs) do if not self:GetTab(t) then return false,"Tab topology changed" end end
+  local count=0;for _,t in ipairs(self.tabs) do count=count+#t.panels end
+  if count~=#p.Panels then return false,"Dock topology changed" end
+  for _,a in ipairs(p.Panels) do if not resolve(self,a) then return false,"Dock topology changed" end end
+  local ok,err=self:ApplyLayout(p.Layout);if not ok then return false,err end
+  for _,a in ipairs(p.Panels) do resolve(self,a):SetAlwaysOnTop(a.AlwaysOnTop) end
+  for _,group in ipairs(p.Groups) do local members={};for _,a in ipairs(group) do table.insert(members,resolve(self,a)) end;self:CreateFloatingGroup(members) end
+  -- A running responsive rule owns chrome navigation/density.
+  if self.responsiveLayout then self.responsiveLayout.band=nil;self.responsiveLayout:Refresh() end
+  return true
+ end
+ local Responsive={};Responsive.__index=Responsive
+ function Responsive:Refresh(width)
+  if self.closed or self.applying then return false end
+  width=finite(width,self.ui.main.AbsoluteSize.X)
+  local band=0
+  for i,r in ipairs(self.rules) do if width<=r.MaxWidth then band=i;break end end
+  if band==self.band then return false end
+  self.band=band;self.applying=true
+  local r=self.rules[band];local navigation=r and r.Navigation or self.originalNavigation
+  local density=r and r.Density or self.originalDensity
+  self.ui:PatchAppearance({navigation=navigation});self.ui:SetDensity(density)
+  self.applying=false;call(self.onChange,band,width);return true
+ end
+ function Responsive:Destroy(restore)
+  if self.closed then return end;self.closed=true;self.scope:Destroy()
+  if self.ui.responsiveLayout==self then self.ui.responsiveLayout=nil end
+  if restore~=false and not self.ui.unloaded then self.ui:PatchAppearance({navigation=self.originalNavigation});self.ui:SetDensity(self.originalDensity) end
+ end
+ function NExisUI:SetResponsiveLayout(rules,onChange)
+  if type(rules)~="table" or #rules>12 then return nil,"Invalid responsive rules" end
+  local clean={};local seen={}
+  for _,r in ipairs(rules) do
+   if type(r)~="table" or not finite(r.MaxWidth,nil) or r.MaxWidth<=0 or seen[r.MaxWidth] or (r.Navigation and r.Navigation~="Top" and r.Navigation~="Left" and r.Navigation~="Right") or (r.Density and not DENSITY[r.Density]) then return nil,"Invalid breakpoint" end
+   seen[r.MaxWidth]=true;table.insert(clean,copyDict(r))
+  end
+  table.sort(clean,function(a,b) return a.MaxWidth<b.MaxWidth end)
+  if self.responsiveLayout then self.responsiveLayout:Destroy() end
+  local r=setmetatable({ui=self,rules=clean,originalNavigation=self:GetAppearance().navigation,originalDensity=self.density or "Comfortable",onChange=onChange},Responsive)
+  r.scope=self:CreateScope(self.main);self.responsiveLayout=r
+  r.scope:Connect(self.main:GetPropertyChangedSignal("AbsoluteSize"),function() r:Refresh() end)
+  r:Refresh();return r
+ end
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  if self.responsiveLayout then self.responsiveLayout:Destroy(false) end
+  self.layoutPresets={};return cleanup(self)
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.LayoutPresets=true;c.ResponsiveLayout=true;return c end
+end
+
+-- v3.4.0: cooperative visible-only update scheduler and runtime instrumentation.
+do
+ NExisUI.VERSION="3.4.0"
+ local Job={};Job.__index=Job
+ local function ownerVisible(owner)
+  if not owner then return true end
+  local obj=owner
+  while obj do
+   if obj:IsA("GuiObject") and not obj.Visible then return false end
+   if obj:IsA("ScreenGui") and obj.Enabled==false then return false end
+   obj=obj.Parent
+  end
+  return owner.Parent~=nil
+ end
+ function Job:Pause() self.paused=true;return self end
+ function Job:Resume() self.paused=false;self.elapsed=self.interval;return self end
+ function Job:SetInterval(interval) self.interval=bounded(interval,self.interval,.016,60);return self end
+ function Job:GetStats() return {Runs=self.runs,Errors=self.errors,TotalMs=self.totalMs,MaxMs=self.maxMs,Paused=self.paused} end
+ function Job:Destroy()
+  if self.closed then return end;self.closed=true
+  if self.ownerConnection then self.ownerConnection:Disconnect();self.ownerConnection=nil end
+  local ui=self.ui;local i=table.find(ui.updateJobs,self);if i then table.remove(ui.updateJobs,i) end
+  if #ui.updateJobs==0 and ui.updateClock then ui.updateClock:Disconnect();ui.updateClock=nil end
+ end
+ function NExisUI:SetUpdateBudget(maxJobs,maxMs)
+  self.updateMaxJobs=math.floor(bounded(maxJobs,12,1,100));self.updateMaxMs=bounded(maxMs,3,.1,30);return self
+ end
+ function NExisUI:_stepUpdates(dt)
+  if self.updatingJobs or self.unloaded then return end
+  local jobs=self.updateJobs or {};if #jobs==0 then return end
+  self.updatingJobs=true;local start=os.clock();local count=0;local maxJobs=self.updateMaxJobs or 12;local maxMs=self.updateMaxMs or 3
+  -- Snapshot keeps additions/removals from invalidating iteration. Rotate start for fairness.
+  local copy={};for i,j in ipairs(jobs) do copy[i]=j end
+  for _,j in ipairs(copy) do
+   if not j.closed then
+    if not j.paused and (not j.visibleOnly or ownerVisible(j.owner or self.main)) then j.elapsed=math.min(60,j.elapsed+math.max(0,finite(dt,0)))
+    else j.elapsed=math.min(j.elapsed,j.interval) end
+   end
+  end
+  local first=(self.updateCursor or 0)%#copy+1;local visited=0
+  for i=0,#copy-1 do
+   if count>=maxJobs or (count>0 and (os.clock()-start)*1000>=maxMs) then break end
+   visited=visited+1
+   local j=copy[(first+i-1)%#copy+1]
+   if not j.closed and not j.paused and j.elapsed>=j.interval and (not j.visibleOnly or ownerVisible(j.owner or self.main)) then
+    local elapsed=j.elapsed;j.elapsed=0;local begin=os.clock()
+    local ok,err=pcall(j.callback,elapsed,j);local ms=(os.clock()-begin)*1000
+    j.runs=j.runs+1;j.totalMs=j.totalMs+ms;j.maxMs=math.max(j.maxMs,ms)
+    if not ok then j.errors=j.errors+1;j.paused=true;warn("[NExisUI update] "..tostring(err)) end
+    count=count+1
+   end
+  end
+  self.updateCursor=(first+visited-1)%#copy;self.updatingJobs=false
+  self.updateLastMs=(os.clock()-start)*1000;self.updateLastRuns=count
+ end
+ function NExisUI:ScheduleUpdate(interval,callback,options)
+  options=options or {};assert(not self.unloaded and not self.releaseClosing and not self.frameworkClosing and type(callback)=="function","Invalid update job")
+  local owner=options.Owner
+  assert(not owner or owner==self.root or owner:IsDescendantOf(self.root),"Owner outside UI")
+  self.updateJobs=self.updateJobs or {};assert(#self.updateJobs<256,"Update job limit reached")
+  interval=bounded(interval,.25,.016,60)
+  local j=setmetatable({ui=self,owner=owner,callback=callback,interval=interval,elapsed=options.Immediate==false and 0 or interval,
+   visibleOnly=options.VisibleOnly~=false,runs=0,errors=0,totalMs=0,maxMs=0,paused=false},Job)
+  table.insert(self.updateJobs,j)
+  if owner then j.ownerConnection=owner.Destroying:Connect(function() j:Destroy() end) end
+  if not self.updateClock then self.updateClock=RunService.Heartbeat:Connect(function(dt) self:_stepUpdates(dt) end) end
+  return j
+ end
+ function Panel:LiveStat(name,get,interval)
+  assert(type(get)=="function","Expected getter")
+  local row=self:_row(24);local ui=self.ui
+  ui:_text(row,name,{Size=UDim2.new(.5,0,1,0)},"muted")
+  local value=ui:_text(row,"",{Position=UDim2.fromScale(.5,0),Size=UDim2.fromScale(.5,1),TextXAlignment=Enum.TextXAlignment.Right})
+  local job=ui:ScheduleUpdate(interval or .5,function() local text=tostring(get());if value.Text~=text then value.Text=text end end,{Owner=row})
+  return value,job
+ end
+ function NExisUI.ComponentContext:ScheduleUpdate(interval,callback,options)
+  options=copyDict(options);options.Owner=self.root
+  local job=self.ui:ScheduleUpdate(interval,callback,options);self:OnCleanup(function() job:Destroy() end);return job
+ end
+ local diag=NExisUI.GetDiagnostics
+ function NExisUI:GetDiagnostics()
+  local d=diag(self);d.stateStores=0;d.stateSubscribers=0;d.updateJobs=#(self.updateJobs or {});d.updateRuns=0;d.updateErrors=0;d.updateLastMs=self.updateLastMs or 0
+  d.layoutPresets=#self:GetLayoutPresets()
+  for s in pairs(self.stateStores or {}) do d.stateStores=d.stateStores+1;d.stateSubscribers=d.stateSubscribers+#s.changed.listeners end
+  for _,j in ipairs(self.updateJobs or {}) do d.updateRuns=d.updateRuns+j.runs;d.updateErrors=d.updateErrors+j.errors end
+  return d
+ end
+ local validate=NExisUI.ValidateInvariants
+ function NExisUI:ValidateInvariants()
+  local ok,issues=validate(self)
+  for s in pairs(self.stateStores or {}) do if s.closed or s.ui~=self then table.insert(issues,"State registry mismatch") end end
+  for _,j in ipairs(self.updateJobs or {}) do if j.closed or j.ui~=self then table.insert(issues,"Update job registry mismatch") end end
+  return ok and #issues==0,issues
+ end
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  local jobs=self.updateJobs or {};for i=#jobs,1,-1 do jobs[i]:Destroy() end
+  return cleanup(self)
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.UpdateScheduler=true;c.ExtendedDiagnostics=true;return c end
+end
+
 return NExisUI
