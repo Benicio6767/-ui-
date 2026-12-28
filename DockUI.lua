@@ -5329,68 +5329,25 @@ end
 
 -- v2.1.0: graphical control indicators, anchored popups, and expanded widgets.
 do
- DockUI.VERSION="2.1.0"
- -- Functional glyphs use native geometry when the asset is unavailable or decorative icons are hidden.
+ DockUI.VERSION="2.1.1"
+ -- Render the original asset images directly. No procedural or text fallback.
  local Glyph={};Glyph.__index=Glyph
- local SEGMENTS={
-  ["chevron-down"]={{4,6,8,10},{8,10,12,6}},
-  ["chevron-up"]={{4,10,8,6},{8,6,12,10}},
-  ["chevron-right"]={{6,4,10,8},{10,8,6,12}},
-  ["chevron-left"]={{10,4,6,8},{6,8,10,12}},
-  ["check"]={{3,8,6.5,11.5},{6.5,11.5,13,4.5}},
-  ["minus"]={{3,8,13,8}},
-  ["plus"]={{3,8,13,8},{8,3,8,13}},
-  ["x"]={{4,4,12,12},{12,4,4,12}},
-  ["menu"]={{3,4,13,4},{3,8,13,8},{3,12,13,12}},
-  ["arrow-right"]={{3,8,13,8},{9,4,13,8},{13,8,9,12}},
-  ["arrow-left"]={{3,8,13,8},{7,4,3,8},{3,8,7,12}},
-  ["arrow-up-right"]={{4,12,12,4},{7,4,12,4},{12,4,12,9}},
-  ["arrow-down-left"]={{12,4,4,12},{4,7,4,12},{4,12,9,12}},
-  ["external-link"]={{4,12,12,4},{7,4,12,4},{12,4,12,9},{3,5,3,13},{3,13,11,13}},
-  ["grip"]={{6,13,13,6},{10,13,13,10},{3,13,13,3}},
-  ["grip-vertical"]={{5,3,5,5},{5,7,5,9},{5,11,5,13},{11,3,11,5},{11,7,11,9},{11,11,11,13}},
-  ["pin"]={{5,3,11,3},{6,3,6,8},{10,3,10,8},{4,8,12,8},{8,8,8,14}},
-  ["pin-off"]={{5,3,11,3},{6,3,6,8},{10,3,10,8},{4,8,12,8},{8,8,8,14},{3,3,13,13}},
-  ["lock"]={{4,7,12,7},{4,7,4,13},{12,7,12,13},{4,13,12,13},{6,7,6,4},{6,4,10,4},{10,4,10,7}},
-  ["lock-open"]={{4,7,12,7},{4,7,4,13},{12,7,12,13},{4,13,12,13},{6,7,6,4},{6,4,10,4},{10,4,10,5}},
-  ["folder"]={{2,5,6,5},{6,5,8,7},{8,7,14,7},{2,5,2,13},{2,13,14,13},{14,7,14,13}},
-  ["file-code"]={{4,2,10,2},{10,2,13,5},{13,5,13,14},{13,14,4,14},{4,14,4,2},{7,7,6,9},{6,9,7,11}},
-  ["panel-left"]={{2,3,14,3},{2,13,14,13},{2,3,2,13},{14,3,14,13},{6,3,6,13}},
-  ["square"]={{3,3,13,3},{13,3,13,13},{13,13,3,13},{3,13,3,3}},
- }
- local function nativeLine(ui,parent,line,token)
-  local x,y,x2,y2=table.unpack(line);local dx,dy=x2-x,y2-y
-  local f=make("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale((x+x2)/32,(y+y2)/32),
-   Size=UDim2.new(math.sqrt(dx*dx+dy*dy)/16,0,0,2),Rotation=math.deg((math.atan2 or math.atan)(dy,dx)),
-   Active=false,BackgroundTransparency=0},parent)
-  ui:_paint(f,"BackgroundColor3",token)
- end
  function Glyph:Render()
   local ui=self.ui
   if not self.frame.Parent then return end
-  if self.native and self.native.Parent then discard(ui,self.native) end
   if self.image and self.image.Parent then discard(ui,self.image) end
-  self.native=nil;self.image=nil
-  local n=self.fixedSize or math.clamp(ui.iconSize or 16,12,20)
+  self.image=nil
+  local n=self.fixedSize or ui.iconSize or 16
   self.frame.Size=offset(n,n)
-  self.frame.Visible=self.name~=nil and (self.required or ui.iconsEnabled~=false)
-  if not self.frame.Visible then return end
-  local native=make("Frame",{Name="VectorFallback",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false},self.frame)
-  self.native=native
-  local segments=SEGMENTS[self.name] or SEGMENTS.square
-  for _,segment in ipairs(segments) do nativeLine(ui,native,segment,self.token) end
-  local d=ui.iconsEnabled~=false and ui:ResolveIcon(self.name,self.pack) or nil
-  if d then
-   local img=make("ImageLabel",{Name="Icon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,Image=d.Image,
-    ImageRectSize=d.ImageRectSize,ImageRectOffset=d.ImageRectOffset,ScaleType=Enum.ScaleType.Fit,Visible=false},self.frame)
-   self.image=img;ui:_paint(img,"ImageColor3",self.token)
-   local function loaded()
-    if self.image~=img or not img.Parent then return end
-    local ok,value=pcall(function() return img.IsLoaded end)
-    img.Visible=ok and value==true;native.Visible=not img.Visible
-   end
-   img:GetPropertyChangedSignal("IsLoaded"):Connect(loaded);loaded()
+  local d
+  if self.name and (self.required or ui.iconsEnabled~=false) then
+   d=ui:ResolveIcon(self.name,self.pack)
   end
+  self.frame.Visible=d~=nil
+  if not d then return end
+  local img=make("ImageLabel",{Name="Icon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,
+   Image=d.Image,ImageRectSize=d.ImageRectSize,ImageRectOffset=d.ImageRectOffset,ScaleType=Enum.ScaleType.Fit},self.frame)
+  self.image=img;ui:_paint(img,"ImageColor3",self.token)
  end
  function Glyph:Set(name,token)
   token=token or self.token or "text"
@@ -5411,24 +5368,29 @@ do
   options=options or {}
   return glyph(self,parent,name,options.position or UDim2.fromScale(.5,.5),options)
  end
- -- Keep functional window controls graphical even with decorative icons off.
+ -- Same asset image rendering as v2.0.0, without text fallback for icon-only controls.
+ -- Required functional icons remain image-based even with decorative icons disabled.
  local oldIconRender=DockUI._renderIconBinding
  function DockUI:_renderIconBinding(button,entry)
   if not entry.only then return oldIconRender(self,button,entry) end
-  if entry.overlay then discard(self,entry.overlay) end
-  local layer=make("Frame",{Name="DockUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
-  entry.overlay=layer;entry.label=nil
-  local g=glyph(self,layer,entry.name,UDim2.fromScale(.5,.5),{size=entry.size,pack=entry.pack,token="text"})
-  g.boundEntry=entry;entry.glyph=g.image or g.native
-  -- Original icon binding uses ImageColor3, so use a transparent image proxy when no asset exists.
-  if not g.image then entry.glyph=make("ImageLabel",{BackgroundTransparency=1,Image="",Visible=false,Active=false},layer) end
+  if entry.overlay then discard(self,entry.overlay);entry.overlay=nil end
+  entry.label=nil;entry.glyph=nil
   button.TextTransparency=1
+  local d=self:ResolveIcon(entry.name,entry.pack)
+  if not d then return end
+  local n=entry.size or self.iconSize or 16
+  local layer=make("Frame",{Name="DockUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
+  entry.overlay=layer
+  entry.glyph=make("ImageLabel",{Name="Glyph",BackgroundTransparency=1,Active=false,Size=offset(n,n),
+   AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Image=d.Image,
+   ImageRectSize=d.ImageRectSize,ImageRectOffset=d.ImageRectOffset,ScaleType=Enum.ScaleType.Fit,
+   ImageColor3=button.TextColor3,ZIndex=layer.ZIndex},layer)
  end
  local oldRefreshIcons=DockUI._refreshIcons
  function DockUI:_refreshIcons()
   oldRefreshIcons(self)
   local snapshot={};for _,g in pairs(self.controlGlyphs or {}) do table.insert(snapshot,g) end
-  for _,g in ipairs(snapshot) do if g.frame.Parent and not g.boundEntry then g:Render() end end
+  for _,g in ipairs(snapshot) do if g.frame.Parent then g:Render() end end
  end
  local function labelButton(ui,parent,text,props,token)
   local b=ui:_button(parent,"",props,token or "field")
