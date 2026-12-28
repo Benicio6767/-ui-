@@ -1,11 +1,11 @@
--- DockUI v2.1.0 | Original client-side Roblox Studio UI
+-- NExisUI v2.3.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 
-local DockUI, Tab, Panel = {}, {}, {}
-DockUI.__index, Tab.__index, Panel.__index = DockUI, Tab, Panel
+local NExisUI, Tab, Panel = {}, {}, {}
+NExisUI.__index, Tab.__index, Panel.__index = NExisUI, Tab, Panel
 
 local P = {
 	Graphite = { background="#111316", toolbar="#191C20", panel="#202429", field="#171A1E",
@@ -35,7 +35,7 @@ end
 local function call(callback, ...)
 	if type(callback) ~= "function" then return end
 	local ok, err = pcall(callback, ...)
-	if not ok then warn("[DockUI] " .. tostring(err)) end
+	if not ok then warn("[NExisUI] " .. tostring(err)) end
 end
 local function pointer(input)
 	return Vector2.new(input.Position.X, input.Position.Y)
@@ -59,7 +59,7 @@ local function keyName(key)
 end
 
 -- Every color is bound to a semantic token, per UI instance.
-function DockUI:_paint(obj, property, token)
+function NExisUI:_paint(obj, property, token)
 	local entries = self.colors[obj]
 	if not entries then
 		entries = {}
@@ -68,17 +68,17 @@ function DockUI:_paint(obj, property, token)
 	entries[property] = token
 	obj[property] = self.palette[token]
 end
-function DockUI:_frame(parent, props, token)
+function NExisUI:_frame(parent, props, token)
 	local obj = make("Frame",props,parent)
 	if token then self:_paint(obj,"BackgroundColor3",token) end
 	return obj
 end
-function DockUI:_stroke(obj, token)
+function NExisUI:_stroke(obj, token)
 	local line = make("UIStroke",{Thickness=1, ApplyStrokeMode=Enum.ApplyStrokeMode.Border},obj)
 	self:_paint(line,"Color",token or "border")
 	return line
 end
-function DockUI:_text(parent, text, props, token)
+function NExisUI:_text(parent, text, props, token)
 	local obj = make("TextLabel",{
 		BackgroundTransparency=1, Text=tostring(text), TextSize=14,
 		Font=Enum.Font.BuilderSans, TextXAlignment=Enum.TextXAlignment.Left,
@@ -88,7 +88,7 @@ function DockUI:_text(parent, text, props, token)
 	self:_paint(obj,"TextColor3",token or "text")
 	return obj
 end
-function DockUI:_button(parent, text, props, token)
+function NExisUI:_button(parent, text, props, token)
 	local obj = make("TextButton",{Text=tostring(text), TextSize=14, Font=Enum.Font.BuilderSansMedium,
 		AutoButtonColor=true, BackgroundTransparency=0, TextTruncate=Enum.TextTruncate.AtEnd},parent)
 	for k,v in pairs(props or {}) do obj[k]=v end
@@ -96,7 +96,7 @@ function DockUI:_button(parent, text, props, token)
 	self:_paint(obj,"TextColor3",token == "accent" and "ink" or "text")
 	return obj
 end
-function DockUI:_scroll(parent, props)
+function NExisUI:_scroll(parent, props)
 	local obj = make("ScrollingFrame", {
 		BackgroundTransparency=1, CanvasSize=UDim2.new(), ScrollBarThickness=4,
 		ScrollingDirection=Enum.ScrollingDirection.Y, ClipsDescendants=true,
@@ -105,12 +105,12 @@ function DockUI:_scroll(parent, props)
 	self:_paint(obj,"ScrollBarImageColor3","border")
 	return obj
 end
-function DockUI:_connect(signal, fn)
+function NExisUI:_connect(signal, fn)
 	local connection = signal:Connect(fn)
 	table.insert(self.connections, connection)
 	return connection
 end
-function DockUI:SetTheme(name)
+function NExisUI:SetTheme(name)
 	local definition = P[name]
 	if not definition then return false end
 	self.theme = name
@@ -125,16 +125,16 @@ function DockUI:SetTheme(name)
 	end
 	return true
 end
-function DockUI:_begin(input, onMove, onEnd)
+function NExisUI:_begin(input, onMove, onEnd)
 	if self.gesture or not starts(input) then return false end
 	self.gesture = {input=input, start=pointer(input), move=onMove, finish=onEnd}
 	return true
 end
-function DockUI:_raise(panel)
+function NExisUI:_raise(panel)
 	self.floatOrder = self.floatOrder + 1
 	panel.frame.ZIndex = self.floatOrder
 end
-function DockUI:_cancelGesture()
+function NExisUI:_cancelGesture()
 	local g = self.gesture
 	if not g then return end
 	self.gesture = nil
@@ -142,27 +142,28 @@ function DockUI:_cancelGesture()
 end
 
 -- Window/toolbars -------------------------------------------------------------
-function DockUI.new(options)
+function NExisUI.new(options)
 	options = options or {}
 	local player = Players.LocalPlayer
-	assert(player,"DockUI.new must be called on the client")
+	assert(player,"NExisUI.new must be called on the client")
 	local parent = options.parent or player:WaitForChild("PlayerGui")
-	local name = options.name or "DockUI"
+	local name = options.name or "NExisUI"
 	local existing = parent:FindFirstChild(name)
 	if existing then
-		assert(existing:GetAttribute("DockUIOwned")==true or options.replaceExisting==true,"A GUI with this name already exists")
+		assert((existing:GetAttribute("NExisUIOwned")==true or existing:GetAttribute("DockUIOwned")==true) or options.replaceExisting==true,"A GUI with this name already exists")
 		existing:Destroy()
 	end
 	local self = setmetatable({
-		name=name, title=tostring(options.title or "DockUI"), connections={}, colors={},
+		name=name, title=tostring(options.title or "NExisUI"), connections={}, colors={},
 		tabs={}, byTab={}, bindings={}, stats={}, unloadCallbacks={}, floatOrder=12, fps=0,
 		locked=false, visible=true, unloaded=false, requestedSize=options.size or Vector2.new(1020,660),
 		minimizeKey=options.minimizeKey or Enum.KeyCode.RightShift,
-	},DockUI)
+        tooltipOptions={Enabled=options.tooltips~=false and not (type(options.tooltips)=="table" and options.tooltips.Enabled==false),Delay=.35,MaxWidth=420},
+	},NExisUI)
 	self:SetTheme(P[options.theme] and options.theme or "Graphite")
 	self.gui = make("ScreenGui",{Name=name,ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=20,
 		ZIndexBehavior=Enum.ZIndexBehavior.Sibling},parent)
-	self.gui:SetAttribute("DockUIOwned",true)
+	self.gui:SetAttribute("NExisUIOwned",true)
 	self.root = self:_frame(self.gui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
 	self.main = self:_frame(self.root,{Active=true,ClipsDescendants=true},"background")
 	self:_stroke(self.main)
@@ -171,7 +172,7 @@ function DockUI.new(options)
 		BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,TextSize=16,Font=Enum.Font.BuilderSansBold})
 	inset(self.titleBar,10)
 	local lock=self:_button(bar,"Lock",{Position=UDim2.new(1,-116,0,4),Size=offset(62,30)})
-	local hide=self:_button(bar,"Minimize",{Name="DockUIHide",Position=UDim2.new(1,-50,0,4),Size=offset(46,30)})
+	local hide=self:_button(bar,"Minimize",{Name="NExisUIHide",Position=UDim2.new(1,-50,0,4),Size=offset(46,30)})
 	lock.Activated:Connect(function() self:SetLocked(not self.locked) end)
 	hide.Activated:Connect(function() self:SetVisible(false) end)
 	self.lockButton=lock
@@ -281,7 +282,7 @@ function DockUI.new(options)
 	self:_fit(true)
 	return self
 end
-function DockUI:_fit(center)
+function NExisUI:_fit(center)
 	if self.unloaded then return end
 	local v=self.root.AbsoluteSize
 	if v.X<=1 or v.Y<=1 then return end
@@ -293,31 +294,31 @@ function DockUI:_fit(center)
 	self:_moveWindow(center and (v.X-w)/2 or pos.X.Offset,center and (v.Y-h)/2 or pos.Y.Offset,w,h)
 	self.needsCenter=false
 end
-function DockUI:_moveWindow(x,y,w,h)
+function NExisUI:_moveWindow(x,y,w,h)
 	local v=self.root.AbsoluteSize
 	w=w or self.main.AbsoluteSize.X; h=h or self.main.AbsoluteSize.Y
 	self.main.Position=offset(math.clamp(x,0,math.max(0,v.X-w)),math.clamp(y,0,math.max(0,v.Y-h)))
 end
-function DockUI:Center() self:_fit(true) end
-function DockUI:SetLocked(value)
+function NExisUI:Center() self:_fit(true) end
+function NExisUI:SetLocked(value)
 	self.locked=value==true
 	if self.locked then self:_cancelGesture() end
 	self.lockButton.Text=self.locked and "Unlock" or "Lock"
 	self:_updateStatus()
 end
-function DockUI:SetVisible(value)
+function NExisUI:SetVisible(value)
 	self.visible=value==true
 	if not self.visible then self:_cancelGesture() end
 	self.main.Visible=self.visible
 	self.restore.Visible=not self.visible
 end
-function DockUI:_updateStatus()
+function NExisUI:_updateStatus()
 	if self.unloaded then return end
 	local n=self.current and #self.current.panels or 0
 	local text=string.format("%d FPS   |   %d panels   |   %s", self.fps,n,self.locked and "Layout locked" or "Drag headers to dock")
 	if self.status.Text~=text then self.status.Text=text end
 end
-function DockUI:Notify(message,seconds)
+function NExisUI:Notify(message,seconds)
 	if self.unloaded then return end
 	local box=self:_frame(self.toasts,{Size=size(0,44)},"panel")
 	self:_stroke(box)
@@ -328,8 +329,8 @@ function DockUI:Notify(message,seconds)
 		box:Destroy()
 	end end)
 end
-function DockUI:OnUnload(callback) table.insert(self.unloadCallbacks,callback) end
-function DockUI:_cleanup()
+function NExisUI:OnUnload(callback) table.insert(self.unloadCallbacks,callback) end
+function NExisUI:_cleanup()
 	if self.unloaded then return end
 	self.unloaded=true; self.gesture=nil; self.listening=nil
 	for _,c in ipairs(self.connections) do c:Disconnect() end
@@ -338,14 +339,14 @@ function DockUI:_cleanup()
 	table.clear(self.unloadCallbacks)
 	table.clear(self.colors)
 end
-function DockUI:Unload()
+function NExisUI:Unload()
 	if self.unloaded then return end
 	self:_cleanup()
 	self.gui:Destroy()
 end
 
 -- Tabs and docking ------------------------------------------------------------
-function DockUI:Tab(name)
+function NExisUI:Tab(name)
 	name=tostring(name)
 	if self.byTab[name] then return self.byTab[name] end
 	local button=self:_button(self.tabList,name,{Size=offset(math.clamp(#name*8+24,78,168),28)})
@@ -359,7 +360,7 @@ function DockUI:Tab(name)
 	self:SelectTab(self.current or tab)
 	return tab
 end
-function DockUI:SelectTab(tab)
+function NExisUI:SelectTab(tab)
 	if type(tab)=="string" then tab=self.byTab[tab] end
 	if not tab or tab.ui~=self then return end
 	if self.current~=tab then self:_cancelGesture() end
@@ -373,8 +374,8 @@ function DockUI:SelectTab(tab)
 	tab:_layout()
 	self:_updateStatus()
 end
-function DockUI:Section(title, options) return self.home:Section(title,options) end
-function DockUI:Dock(title, options) return self.home:Dock(title,options) end
+function NExisUI:Section(title, options) return self.home:Section(title,options) end
+function NExisUI:Dock(title, options) return self.home:Dock(title,options) end
 
 function Tab:_clampFloat(panel)
 	local v=self.page.AbsoluteSize
@@ -700,7 +701,7 @@ function Panel:Game()
 end
 
 -- Serializable layout. No remote requests, executor APIs, or filesystem access.
-function DockUI:GetLayout()
+function NExisUI:GetLayout()
 	local data={version=1,theme=self.theme,activeTab=self.current and self.current.name,
 		window={x=self.main.Position.X.Offset,y=self.main.Position.Y.Offset,w=self.requestedSize.X,h=self.requestedSize.Y},tabs={}}
 	for _,tab in ipairs(self.tabs) do
@@ -712,7 +713,7 @@ function DockUI:GetLayout()
 	end
 	return data
 end
-function DockUI:ApplyLayout(data)
+function NExisUI:ApplyLayout(data)
 	if type(data)~="table" or data.version~=1 then return false end
 	self:_cancelGesture()
 	if P[data.theme] then self:SetTheme(data.theme) end
@@ -819,9 +820,9 @@ function Tree.decode(node,tab,seen,depth)
 	return nil
 end
 
-DockUI.VERSION="0.2.0"
-local basicTab=DockUI.Tab
-function DockUI:Tab(name)
+NExisUI.VERSION="0.2.0"
+local basicTab=NExisUI.Tab
+function NExisUI:Tab(name)
 	local t=basicTab(self,name)
 	if not t.treeHost then
 		for _,zone in pairs(t.zones) do zone.Visible=false end
@@ -1112,8 +1113,8 @@ function Panel:_drag(input)
 		end
 	end)
 end
-local oldGet=DockUI.GetLayout
-function DockUI:GetLayout()
+local oldGet=NExisUI.GetLayout
+function NExisUI:GetLayout()
 	local data=oldGet(self);data.version=2
 	for _,t in ipairs(self.tabs) do
 		data.tabs[t.name]._dockTree=Tree.copy(t.tree)
@@ -1121,8 +1122,8 @@ function DockUI:GetLayout()
 	end
 	return data
 end
-local oldApply=DockUI.ApplyLayout
-function DockUI:ApplyLayout(data)
+local oldApply=NExisUI.ApplyLayout
+function NExisUI:ApplyLayout(data)
 	if type(data)~="table" or (data.version~=1 and data.version~=2) then return false end
 	local legacy={version=1,theme=data.theme,window=data.window,tabs=data.tabs,activeTab=data.activeTab}
 	if not oldApply(self,legacy) then return false end
@@ -1146,7 +1147,7 @@ function DockUI:ApplyLayout(data)
 end
 
 -- Component suite v0.3.0 ------------------------------------------------------
-DockUI.VERSION="0.3.0"
+NExisUI.VERSION="0.3.0"
 function Panel:Separator()
 	local row=self:_row(5)
 	self.ui:_frame(row,{Position=offset(0,2),Size=size(0,1)},"border")
@@ -1380,7 +1381,7 @@ function Panel:Graph(text,capacity,options)
 	function control:Clear() table.clear(values);render();return self end
 	return control
 end
-function DockUI:Tooltip(target,text)
+function NExisUI:Tooltip(target,text)
 	local tip
 	local function hide() if tip then discard(self,tip);tip=nil end end
 	target.MouseEnter:Connect(function()
@@ -1393,7 +1394,7 @@ function DockUI:Tooltip(target,text)
 	target.MouseLeave:Connect(hide);target.Destroying:Connect(hide)
 	return hide
 end
-function DockUI:Modal(title,message,actions)
+function NExisUI:Modal(title,message,actions)
 	if self.modal and self.modal.Parent then discard(self,self.modal) end
 	self:_cancelGesture()
 	local shade=self:_frame(self.root,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(0,0,0),
@@ -1413,7 +1414,7 @@ function DockUI:Modal(title,message,actions)
 	end
 	return close
 end
-function DockUI:ContextMenu(target,actions)
+function NExisUI:ContextMenu(target,actions)
 	local menu
 	local function close() if menu and menu.Parent then discard(self,menu) end;menu=nil end
 	target.InputBegan:Connect(function(input)
@@ -1449,7 +1450,7 @@ function DockUI:ContextMenu(target,actions)
 end
 
 -- Design system v0.4.0 -------------------------------------------------------
-DockUI.VERSION="0.4.0"
+NExisUI.VERSION="0.4.0"
 P.Slate={background="#0F141B",toolbar="#18212C",panel="#222D39",field="#111922",
 	border="#3A4A5C",text="#E3ECF5",muted="#A4B5C7",accent="#70C6E8",ink="#0D1820",good="#78D8B1"}
 P.Amber={background="#151416",toolbar="#201D20",panel="#2B282B",field="#181619",
@@ -1457,8 +1458,8 @@ P.Amber={background="#151416",toolbar="#201D20",panel="#2B282B",field="#181619",
 local DENSITY={Compact={gap=4,padding=6},Normal={gap=7,padding=9},Comfortable={gap=11,padding=13}}
 local ICONS={add="+",remove="-",close="x",check="✓",arrowRight=">",arrowDown="v",
 	expand="↗",dock="↙",pin="P",settings="≡",search="?",menu="...",refresh="↻",lock="L"}
-local baseNew=DockUI.new
-function DockUI.new(options)
+local baseNew=NExisUI.new
+function NExisUI.new(options)
 	options=options or {}
 	local ui=baseNew(options)
 	ui:SetDensity(options.density or "Normal")
@@ -1466,7 +1467,7 @@ function DockUI.new(options)
 	if options.fontScale then ui:SetFontScale(options.fontScale) end
 	return ui
 end
-function DockUI:RegisterTheme(name,tokens)
+function NExisUI:RegisterTheme(name,tokens)
 	assert(type(name)=="string" and name~="","Theme name required")
 	assert(type(tokens)=="table","Theme tokens required")
 	self.customThemes=self.customThemes or {}
@@ -1480,8 +1481,8 @@ function DockUI:RegisterTheme(name,tokens)
 	self.customThemes[name]=result
 	return true
 end
-local setBuiltIn=DockUI.SetTheme
-function DockUI:SetTheme(name)
+local setBuiltIn=NExisUI.SetTheme
+function NExisUI:SetTheme(name)
 	local theme=self.customThemes and self.customThemes[name]
 	if not theme then return setBuiltIn(self,name) end
 	self.theme=name;self.palette={}
@@ -1493,13 +1494,13 @@ function DockUI:SetTheme(name)
 	end
 	return true
 end
-function DockUI:GetThemes()
+function NExisUI:GetThemes()
 	local t={}
 	for name in pairs(P) do table.insert(t,name) end
 	for name in pairs(self.customThemes or {}) do if not P[name] then table.insert(t,name) end end
 	table.sort(t);return t
 end
-function DockUI:SetDensity(mode)
+function NExisUI:SetDensity(mode)
 	if not DENSITY[mode] then return false end
 	self.density=mode
 	local tokens=DENSITY[mode]
@@ -1529,8 +1530,8 @@ function Panel:_measure()
 	local d=DENSITY[self.ui.density or "Normal"]
 	self.body.CanvasSize=offset(0,self.list.AbsoluteContentSize.Y+d.padding*2)
 end
-local designButton=DockUI._button
-function DockUI:_button(parent,text,props,token)
+local designButton=NExisUI._button
+function NExisUI:_button(parent,text,props,token)
 	local obj=designButton(self,parent,text,props,token)
 	if obj.BackgroundTransparency<1 then
 		local idle=obj.BackgroundTransparency
@@ -1552,9 +1553,9 @@ function DockUI:_button(parent,text,props,token)
 	end
 	return obj
 end
-function DockUI:SetAnimations(enabled) self.motionEnabled=enabled~=false end
-local designPaint=DockUI._paint
-function DockUI:_paint(obj,property,token)
+function NExisUI:SetAnimations(enabled) self.motionEnabled=enabled~=false end
+local designPaint=NExisUI._paint
+function NExisUI:_paint(obj,property,token)
 	designPaint(self,obj,property,token)
 	if property=="TextColor3" and (obj:IsA("TextLabel") or obj:IsA("TextBox") or obj:IsA("TextButton")) then
 		self.baseText=self.baseText or setmetatable({},{__mode="k"})
@@ -1562,13 +1563,13 @@ function DockUI:_paint(obj,property,token)
 		obj.TextSize=math.max(9,math.floor(self.baseText[obj]*(self.fontScale or 1)+.5))
 	end
 end
-function DockUI:SetFontScale(scale)
+function NExisUI:SetFontScale(scale)
 	self.fontScale=math.clamp(finite(scale,1),.8,1.25)
 	for obj,base in pairs(self.baseText or {}) do
 		if obj.Parent then obj.TextSize=math.max(9,math.floor(base*self.fontScale+.5)) end
 	end
 end
-function DockUI:GetDesignTokens()
+function NExisUI:GetDesignTokens()
 	local colors={};for k,v in pairs(self.palette) do colors[k]=v end
 	local density=DENSITY[self.density or "Normal"]
 	return {colors=colors,spacing={gap=density.gap,padding=density.padding},fontScale=self.fontScale or 1}
@@ -1577,12 +1578,12 @@ function Panel:IconButton(icon,text,callback,style)
 	local symbol=ICONS[icon] or ""
 	return self:Button(symbol~="" and (symbol.."  "..text) or text,callback,style)
 end
-local getDesignLayout=DockUI.GetLayout
-function DockUI:GetLayout()
+local getDesignLayout=NExisUI.GetLayout
+function NExisUI:GetLayout()
 	local data=getDesignLayout(self);data.design={density=self.density,fontScale=self.fontScale or 1};return data
 end
-local applyDesignLayout=DockUI.ApplyLayout
-function DockUI:ApplyLayout(data)
+local applyDesignLayout=NExisUI.ApplyLayout
+function NExisUI:ApplyLayout(data)
 	if not applyDesignLayout(self,data) then return false end
 	if type(data.design)=="table" then
 		self:SetDensity(data.design.density)
@@ -1593,7 +1594,7 @@ function DockUI:ApplyLayout(data)
 end
 
 -- Runtime performance & lifecycle v0.5.0 --------------------------------------
-DockUI.VERSION="0.5.0"
+NExisUI.VERSION="0.5.0"
 -- Defer viewport/divider invalidation to one layout pass per scheduler turn.
 function Tab:RequestLayout()
 	if self.pendingLayout or self.ui.unloaded then return end
@@ -1615,8 +1616,8 @@ function Tab:_layout()
 	m.layoutPasses=m.layoutPasses+1;m.layoutMs=(os.clock()-start)*1000
 end
 -- Semantic style cache avoids rewriting properties after each split adjustment.
-local paintStyled=DockUI._paint
-function DockUI:_paint(obj,property,token)
+local paintStyled=NExisUI._paint
+function NExisUI:_paint(obj,property,token)
 	local entries=self.colors[obj]
 	local value=self.palette[token]
 	if entries and entries[property]==token and obj[property]==value then return end
@@ -1624,7 +1625,7 @@ function DockUI:_paint(obj,property,token)
 	self.metrics=self.metrics or {layoutPasses=0,layoutMs=0,styleWrites=0}
 	self.metrics.styleWrites=self.metrics.styleWrites+1
 end
-function DockUI:GetDiagnostics()
+function NExisUI:GetDiagnostics()
 	local m=self.metrics or {}
 	local conn=0;for _,c in ipairs(self.connections) do if c.Connected~=false then conn=conn+1 end end
 	local panels,views=0,0
@@ -1632,21 +1633,21 @@ function DockUI:GetDiagnostics()
 	return {fps=self.fps,layoutPasses=m.layoutPasses or 0,lastLayoutMs=m.layoutMs or 0,
 		styleWrites=m.styleWrites or 0,connections=conn,panels=panels,views=views}
 end
-function DockUI:_forgetConnection(connection)
+function NExisUI:_forgetConnection(connection)
 	connection:Disconnect()
 	local i=table.find(self.connections,connection)
 	if i then table.remove(self.connections,i) end
 end
 
 -- Versioned layout persistence v0.6.0 -----------------------------------------
-DockUI.VERSION="0.6.0"
+NExisUI.VERSION="0.6.0"
 local MAX_LAYOUT_BYTES=65536
-DockUI.MAX_LAYOUT_BYTES=MAX_LAYOUT_BYTES
+NExisUI.MAX_LAYOUT_BYTES=MAX_LAYOUT_BYTES
 
 local function validIdentifier(name)
 	return type(name)=="string" and #name>=1 and #name<=32 and name:match("^[%w_%-]+$")~=nil
 end
-DockUI.IsIdentifier=validIdentifier
+NExisUI.IsIdentifier=validIdentifier
 local function shortString(v,max)
 	return type(v)=="string" and #v<=max and v or nil
 end
@@ -1674,7 +1675,7 @@ local function validatedTree(node,known,seen,depth,budget)
 	error("Unknown docking node")
 end
 -- Pure function usable on server, rejects unknown schemas and excessive trees.
-function DockUI.ValidateLayout(data)
+function NExisUI.ValidateLayout(data)
 	local ok,clean=pcall(function()
 		assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3),"Unsupported layout version")
 		assert(type(data.tabs)=="table","Layout tabs missing")
@@ -1719,8 +1720,8 @@ function DockUI.ValidateLayout(data)
 	if not ok then return nil,tostring(clean) end
 	return clean
 end
-local priorGetLayout=DockUI.GetLayout
-function DockUI:GetLayout()
+local priorGetLayout=NExisUI.GetLayout
+function NExisUI:GetLayout()
 	local data=priorGetLayout(self)
 	data.version=3;data.visible=self.visible;data.locked=self.locked;data.design.animations=self.motionEnabled~=false
 	local custom=self.customThemes and self.customThemes[self.theme]
@@ -1733,9 +1734,9 @@ function DockUI:GetLayout()
 	end
 	return data
 end
-local priorApplyLayout=DockUI.ApplyLayout
-function DockUI:ApplyLayout(data)
-	local clean,err=DockUI.ValidateLayout(data)
+local priorApplyLayout=NExisUI.ApplyLayout
+function NExisUI:ApplyLayout(data)
+	local clean,err=NExisUI.ValidateLayout(data)
 	if not clean then return false,err end
 	if clean.customTheme then
 		local ok,message=self:RegisterTheme(clean.theme,clean.customTheme)
@@ -1748,23 +1749,23 @@ function DockUI:ApplyLayout(data)
 	self:SetLocked(clean.locked);self:SetVisible(clean.visible)
 	return true
 end
-function DockUI.EncodeLayout(data)
-	local clean,err=DockUI.ValidateLayout(data)
+function NExisUI.EncodeLayout(data)
+	local clean,err=NExisUI.ValidateLayout(data)
 	if not clean then return nil,err end
 	local ok,json=pcall(function() return game:GetService("HttpService"):JSONEncode(clean) end)
 	if not ok then return nil,tostring(json) end
 	if #json>MAX_LAYOUT_BYTES then return nil,"Layout exceeds 64 KiB" end
 	return json
 end
-function DockUI.DecodeLayout(json)
+function NExisUI.DecodeLayout(json)
 	if type(json)~="string" or #json>MAX_LAYOUT_BYTES then return nil,"Invalid layout size" end
 	local ok,data=pcall(function() return game:GetService("HttpService"):JSONDecode(json) end)
 	if not ok then return nil,"Malformed JSON" end
-	return DockUI.ValidateLayout(data)
+	return NExisUI.ValidateLayout(data)
 end
-function DockUI:ExportLayout() return DockUI.EncodeLayout(self:GetLayout()) end
-function DockUI:ImportLayout(json)
-	local data,err=DockUI.DecodeLayout(json)
+function NExisUI:ExportLayout() return NExisUI.EncodeLayout(self:GetLayout()) end
+function NExisUI:ImportLayout(json)
+	local data,err=NExisUI.DecodeLayout(json)
 	if not data then return false,err end
 	return self:ApplyLayout(data)
 end
@@ -1782,15 +1783,15 @@ local function fingerprint(v)
 	return "{"..table.concat(chunks).."}"
 end
 -- Multiple windows v0.7.0 -----------------------------------------------------
-DockUI.VERSION="0.7.0"
+NExisUI.VERSION="0.7.0"
 local Manager={}
 Manager.__index=Manager
 local managerSerial=0
 local function copyDict(t) local out={};for k,v in pairs(t or {}) do out[k]=v end;return out end
-function DockUI.newManager(options)
+function NExisUI.newManager(options)
 	options=options or {}
 	managerSerial=managerSerial+1
-	local self=setmetatable({name=(options.name or "DockWorkspace").."_"..managerSerial,windows={},order={},
+	local self=setmetatable({name=(options.name or "NExisWorkspace").."_"..managerSerial,windows={},order={},
 		active=nil,factories={},destroyed=false,theme=options.theme,density=options.density,
 		baseDisplayOrder=bounded(options.displayOrder,40,0,10000)},Manager)
 	self.input=UIS.InputBegan:Connect(function(input)
@@ -1851,7 +1852,7 @@ function Manager:CreateWindow(id,options,builder)
 	local opts=copyDict(options)
 	opts.name=self.name.."_"..id
 	opts.title=opts.title or id;opts.theme=opts.theme or self.theme;opts.density=opts.density or self.density
-	local ui=DockUI.new(opts)
+	local ui=NExisUI.new(opts)
 	ui.manager=self;ui.windowId=id
 	self.windows[id]=ui;table.insert(self.order,id)
 	ui:OnUnload(function() self:_removed(id,ui) end)
@@ -1908,7 +1909,7 @@ function Manager:Cascade()
 	end
 end
 function Manager:GetWorkspace()
-	local data={version=1,kind="DockUIWorkspace",order={},windows={},active=self.active and self.active.windowId}
+	local data={version=1,kind="NExisUIWorkspace",order={},windows={},active=self.active and self.active.windowId}
 	for _,id in ipairs(self.order) do
 		local ui=self.windows[id]
 		if ui and not ui.unloaded then table.insert(data.order,id);data.windows[id]=ui:GetLayout() end
@@ -1916,12 +1917,12 @@ function Manager:GetWorkspace()
 	return data
 end
 function Manager:ApplyWorkspace(data)
-	if type(data)~="table" or data.version~=1 or data.kind~="DockUIWorkspace" or type(data.windows)~="table" then return false,"Invalid workspace" end
+	if type(data)~="table" or data.version~=1 or (data.kind~="NExisUIWorkspace" and data.kind~="DockUIWorkspace") or type(data.windows)~="table" then return false,"Invalid workspace" end
 	local valid={};local count=0
 	for id,layout in pairs(data.windows) do
 		count=count+1
 		if count>16 or not validIdentifier(id) then return false,"Invalid workspace window" end
-		local clean,err=DockUI.ValidateLayout(layout)
+		local clean,err=NExisUI.ValidateLayout(layout)
 		if not clean then return false,err end
 		valid[id]=clean
 	end
@@ -1991,20 +1992,20 @@ function Manager:Destroy()
 	for _,id in ipairs(ids) do self:CloseWindow(id) end
 	self.active=nil;table.clear(self.factories)
 end
-local windowVisible=DockUI.SetVisible
-function DockUI:SetVisible(value)
+local windowVisible=NExisUI.SetVisible
+function NExisUI:SetVisible(value)
 	windowVisible(self,value)
 	if self.manager then
 		if self.visible then self.manager:Focus(self) else self.manager:_refresh() end
 	end
 end
-function DockUI:Focus()
+function NExisUI:Focus()
 	if self.manager then return self.manager:Focus(self) end
 	return not self.unloaded
 end
 
 -- Interaction and accessibility v0.8.0 ---------------------------------------
-DockUI.VERSION="0.8.0"
+NExisUI.VERSION="0.8.0"
 function Panel:Focus()
 	if self.destroyed or self.ui.unloaded then return false end
 	local ui=self.ui
@@ -2018,7 +2019,7 @@ function Panel:Focus()
 	pcall(function() game:GetService("GuiService").SelectedObject=self.header end)
 	return true
 end
-function DockUI:ToggleMaximized()
+function NExisUI:ToggleMaximized()
 	if self.unloaded then return false end
 	if self.maximized then
 		local old=self.maximized
@@ -2030,16 +2031,16 @@ function DockUI:ToggleMaximized()
 	end
 	return true
 end
-function DockUI:RegisterCommand(id,title,callback,keywords)
+function NExisUI:RegisterCommand(id,title,callback,keywords)
 	assert(validIdentifier(id) and type(callback)=="function","Invalid command")
 	self.commands=self.commands or {}
 	self.commands[id]={id=id,title=tostring(title),keywords=tostring(keywords or ""),run=callback}
 	return self
 end
-function DockUI:RemoveCommand(id)
+function NExisUI:RemoveCommand(id)
 	if self.commands then self.commands[id]=nil end
 end
-function DockUI:_commandItems()
+function NExisUI:_commandItems()
 	local result={
 		{id="center",title="Center window",run=function() self:Center() end},
 		{id="maximize",title=self.maximized and "Restore window size" or "Maximize window",run=function() self:ToggleMaximized() end},
@@ -2057,20 +2058,20 @@ function DockUI:_commandItems()
 	table.sort(result,function(a,b) return a.title<b.title end)
 	return result
 end
-function DockUI:RunCommand(id)
+function NExisUI:RunCommand(id)
 	for _,c in ipairs(self:_commandItems()) do
 		if c.id==id then call(c.run);return true end
 	end
 	return false
 end
-function DockUI:CloseCommandPalette()
+function NExisUI:CloseCommandPalette()
 	local dialog=self.commandDialog
 	if not dialog then return end
 	self.commandDialog=nil
 	if dialog.box then pcall(function() dialog.box:ReleaseFocus() end) end
 	if dialog.frame and dialog.frame.Parent then discard(self,dialog.frame) end
 end
-function DockUI:OpenCommandPalette()
+function NExisUI:OpenCommandPalette()
 	if self.unloaded then return false end
 	self:SetVisible(true);self:Focus();self:_cancelGesture()
 	self:CloseCommandPalette()
@@ -2126,7 +2127,7 @@ function DockUI:OpenCommandPalette()
 	pcall(function() box:CaptureFocus() end)
 	return true
 end
-function DockUI:_navKey(input,processed)
+function NExisUI:_navKey(input,processed)
 	if self.modal and input.KeyCode==Enum.KeyCode.Escape then
 		if self.modal.Parent then discard(self,self.modal) end;self.modal=nil;return true
 	end
@@ -2147,12 +2148,12 @@ function DockUI:_navKey(input,processed)
 end
 -- Layout history: gesture completions and explicit panel/layout actions.
 -- History does not recreate destroyed panels or undo application data changes.
-function DockUI:EnableHistory(limit)
+function NExisUI:EnableHistory(limit)
 	self.history={limit=math.floor(bounded(limit,30,2,100)),items={},index=0,depth=0,applying=false}
 	self:CheckpointLayout()
 	return self
 end
-function DockUI:CheckpointLayout()
+function NExisUI:CheckpointLayout()
 	local h=self.history
 	if not h or h.applying then return false end
 	local snap=self:GetLayout()
@@ -2164,7 +2165,7 @@ function DockUI:CheckpointLayout()
 	h.index=#h.items
 	return true
 end
-function DockUI:_historyStep(delta)
+function NExisUI:_historyStep(delta)
 	local h=self.history
 	if not h then return false,"History not enabled" end
 	local index=h.index+delta
@@ -2176,10 +2177,10 @@ function DockUI:_historyStep(delta)
 	if applied then h.index=index;return true end
 	return false,err
 end
-function DockUI:UndoLayout() return self:_historyStep(-1) end
-function DockUI:RedoLayout() return self:_historyStep(1) end
-local historyBegin=DockUI._begin
-function DockUI:_begin(input,onMove,onEnd)
+function NExisUI:UndoLayout() return self:_historyStep(-1) end
+function NExisUI:RedoLayout() return self:_historyStep(1) end
+local historyBegin=NExisUI._begin
+function NExisUI:_begin(input,onMove,onEnd)
 	return historyBegin(self,input,onMove,function(at,cancel)
 		call(onEnd,at,cancel)
 		if not cancel then self:CheckpointLayout() end
@@ -2203,25 +2204,25 @@ for _,method in ipairs({"Dock","Float","Split","SetAutoHide","SetCollapsed"}) do
 	historyWrap(Panel,method,function(panel) return panel.ui end)
 end
 for _,method in ipairs({"ToggleMaximized","Center","SetTheme","SetDensity","SetFontScale","SetLocked","ApplyLayout"}) do
-	historyWrap(DockUI,method,function(ui) return ui end)
+	historyWrap(NExisUI,method,function(ui) return ui end)
 end
-local historyVisible=DockUI.SetVisible
-function DockUI:SetVisible(value)
+local historyVisible=NExisUI.SetVisible
+function NExisUI:SetVisible(value)
 	if not value then self:CloseCommandPalette() end
 	return historyVisible(self,value)
 end
 -- Native GuiButton selection enables Roblox's gamepad selection flow.
-local navigationButton=DockUI._button
-function DockUI:_button(parent,text,props,token)
+local navigationButton=NExisUI._button
+function NExisUI:_button(parent,text,props,token)
 	local obj=navigationButton(self,parent,text,props,token)
 	obj.Selectable=(props==nil or props.Selectable~=false)
 	return obj
 end
 
 -- Reliability, bounds and lifecycle v0.9.0 ----------------------------------
-DockUI.VERSION="0.9.0"
-local guardedTab=DockUI.Tab
-function DockUI:Tab(name)
+NExisUI.VERSION="0.9.0"
+local guardedTab=NExisUI.Tab
+function NExisUI:Tab(name)
 	assert(not self.unloaded,"UI unloaded")
 	name=tostring(name)
 	assert(#name>0 and #name<=96,"Invalid tab name")
@@ -2250,8 +2251,8 @@ function Panel:Destroy()
 	self.ui:_cancelGesture()
 	return oldDestroyPanel(self)
 end
-local safeSelectTab=DockUI.SelectTab
-function DockUI:SelectTab(tab)
+local safeSelectTab=NExisUI.SelectTab
+function NExisUI:SelectTab(tab)
 	local target=type(tab)=="string" and self.byTab[tab] or tab
 	if type(target)~="table" or target.destroyed or target.ui~=self or self.unloaded then return false end
 	safeSelectTab(self,target)
@@ -2263,7 +2264,7 @@ function Tab:_layout()
 	if self.ui.batchDepth and self.ui.batchDepth>0 then self.layoutDirty=true;return end
 	batchLayout(self)
 end
-function DockUI:BatchLayout(callback)
+function NExisUI:BatchLayout(callback)
 	assert(type(callback)=="function" and not self.unloaded,"Expected active UI and callback")
 	self.batchDepth=(self.batchDepth or 0)+1
 	local out=table.pack(pcall(callback,self))
@@ -2291,7 +2292,7 @@ function Tab:Destroy()
 	ui:_updateStatus()
 	return true
 end
-function DockUI:ValidateInvariants()
+function NExisUI:ValidateInvariants()
 	local issues={}
 	local function issue(s) table.insert(issues,s) end
 	for _,tab in ipairs(self.tabs) do
@@ -2324,16 +2325,16 @@ function DockUI:ValidateInvariants()
 	end
 	return #issues==0,issues
 end
-local lifecycleVisible=DockUI.SetVisible
-function DockUI:SetVisible(value)
+local lifecycleVisible=NExisUI.SetVisible
+function NExisUI:SetVisible(value)
 	if not value then
 		if self.modal and self.modal.Parent then discard(self,self.modal);self.modal=nil end
 		for _,entry in pairs(self.contextMenus or {}) do entry.close() end
 	end
 	return lifecycleVisible(self,value)
 end
-local lifecycleCleanup=DockUI._cleanup
-function DockUI:_cleanup()
+local lifecycleCleanup=NExisUI._cleanup
+function NExisUI:_cleanup()
 	if self.unloaded then return end
 	self:CloseCommandPalette()
 	for _,entry in pairs(self.contextMenus or {}) do entry.close() end
@@ -2342,8 +2343,8 @@ function DockUI:_cleanup()
 	if self.commands then table.clear(self.commands) end
 	self.history=nil
 end
-local cleanupNew=DockUI.new
-function DockUI.new(options)
+local cleanupNew=NExisUI.new
+function NExisUI.new(options)
 	local ui=cleanupNew(options)
 	local elapsed=0
 	ui:_connect(RunService.Heartbeat,function(dt)
@@ -2356,8 +2357,8 @@ function DockUI.new(options)
 	end)
 	return ui
 end
-local oldRaise=DockUI._raise
-function DockUI:_raise(panel)
+local oldRaise=NExisUI._raise
+function NExisUI:_raise(panel)
 	if self.floatOrder>=1000 then
 		local all={}
 		for _,t in ipairs(self.tabs) do for _,p in ipairs(t.panels) do if p.side=="floating" and not p.destroyed then table.insert(all,p) end end end
@@ -2383,35 +2384,35 @@ function Manager:Tile()
 end
 
 -- Public API consolidation v1.0.0 ---------------------------------------------
-DockUI.VERSION="1.0.0"
-DockUI.LAYOUT_VERSION=3
-DockUI.WORKSPACE_VERSION=1
-function DockUI:GetVersion() return DockUI.VERSION end
-function DockUI:GetTab(name) return self.byTab[name] end
+NExisUI.VERSION="1.0.0"
+NExisUI.LAYOUT_VERSION=3
+NExisUI.WORKSPACE_VERSION=1
+function NExisUI:GetVersion() return NExisUI.VERSION end
+function NExisUI:GetTab(name) return self.byTab[name] end
 function Tab:GetPanel(id) return self.byId[id] end
-function DockUI:GetPanel(id,tabName)
+function NExisUI:GetPanel(id,tabName)
 	local tab=tabName==nil and self.home or self.byTab[tabName]
 	return tab and tab.byId[id] or nil
 end
-function DockUI:SetTitle(title)
+function NExisUI:SetTitle(title)
 	self.title=tostring(title)
 	self.titleBar.Text=self.title;self.restore.Text=self.title
 	return self
 end
-function DockUI:SetWindowSize(width,height)
+function NExisUI:SetWindowSize(width,height)
 	self.maximized=nil
 	self.requestedSize=Vector2.new(bounded(width,self.requestedSize.X,160,10000),bounded(height,self.requestedSize.Y,120,10000))
 	self:_fit(false);self:CheckpointLayout();return self
 end
-function DockUI:SetWindowPosition(x,y)
+function NExisUI:SetWindowPosition(x,y)
 	self.maximized=nil
 	self:_moveWindow(finite(x,self.main.Position.X.Offset),finite(y,self.main.Position.Y.Offset))
 	self:CheckpointLayout();return self
 end
-function DockUI:GetWindowRect()
+function NExisUI:GetWindowRect()
 	return {x=self.main.Position.X.Offset,y=self.main.Position.Y.Offset,w=self.main.AbsoluteSize.X,h=self.main.AbsoluteSize.Y}
 end
-function DockUI:Destroy() self:Unload() end
+function NExisUI:Destroy() self:Unload() end
 function Panel:SetTitle(title)
 	if self.destroyed then return false end
 	self.title=tostring(title);self.header.Text=self.title
@@ -2421,10 +2422,10 @@ function Panel:SetTitle(title)
 	local rail=self.tab.railButtons[self];if rail then rail.Text=self.title end
 	return true
 end
-function DockUI:ResetHistory() if self.history then self:EnableHistory(self.history.limit) end;return self end
+function NExisUI:ResetHistory() if self.history then self:EnableHistory(self.history.limit) end;return self end
 
 -- Appearance engine v1.1.0 ---------------------------------------------------
-DockUI.VERSION="1.1.0"
+NExisUI.VERSION="1.1.0"
 local APPEARANCE_DEFAULT={
 	windowRadius=0,panelRadius=0,controlRadius=0,indicatorRadius=0,imageRadius=0,
 	borderWidth=1,borderTransparency=0,windowTransparency=0,panelTransparency=0,controlTransparency=0,
@@ -2488,7 +2489,7 @@ local function alphaFor(role,a)
 	if role=="control" then return a.controlTransparency end
 	return 0
 end
-function DockUI:_applyAppearanceObject(obj,entry)
+function NExisUI:_applyAppearanceObject(obj,entry)
 	if not obj.Parent then return end
 	local a=self.appearance or APPEARANCE_DEFAULT
 	if entry.role=="stroke" then
@@ -2510,7 +2511,7 @@ function DockUI:_applyAppearanceObject(obj,entry)
 		entry.idle=alpha
 	end
 end
-function DockUI:_registerAppearance(obj,role,alpha)
+function NExisUI:_registerAppearance(obj,role,alpha)
 	self.appearanceObjects=self.appearanceObjects or {}
 	local entry=self.appearanceObjects[obj]
 	if not entry then entry={role=role,alpha=alpha};self.appearanceObjects[obj]=entry
@@ -2522,15 +2523,15 @@ function DockUI:_registerAppearance(obj,role,alpha)
 	return obj
 end
 -- Public style role for developer-created GUI surfaces.
-function DockUI:StyleObject(obj,role)
+function NExisUI:StyleObject(obj,role)
 	local allowed={window=true,panel=true,chrome=true,control=true,indicator=true,image=true,badge=true,stroke=true,scroll=true}
 	assert(allowed[role],"Invalid appearance role")
 	local alpha
 	if role~="stroke" and role~="scroll" then alpha=obj.BackgroundTransparency end
 	return self:_registerAppearance(obj,role,alpha)
 end
-local appearanceFrame=DockUI._frame
-function DockUI:_frame(parent,props,token)
+local appearanceFrame=NExisUI._frame
+function NExisUI:_frame(parent,props,token)
 	local obj=appearanceFrame(self,parent,props,token)
 	if token and token~="background" and token~="panel" and token~="toolbar" and token~="field" then
 		self:_registerAppearance(obj,"indicator",obj.BackgroundTransparency)
@@ -2539,48 +2540,48 @@ function DockUI:_frame(parent,props,token)
 	end
 	return obj
 end
-local appearanceButton=DockUI._button
-function DockUI:_button(parent,text,props,token)
+local appearanceButton=NExisUI._button
+function NExisUI:_button(parent,text,props,token)
 	local b=appearanceButton(self,parent,text,props,token)
 	return self:_registerAppearance(b,"control",b.BackgroundTransparency)
 end
-local appearanceStroke=DockUI._stroke
-function DockUI:_stroke(obj,token)
+local appearanceStroke=NExisUI._stroke
+function NExisUI:_stroke(obj,token)
 	local line=appearanceStroke(self,obj,token)
 	return self:_registerAppearance(line,"stroke")
 end
-local appearanceScroll=DockUI._scroll
-function DockUI:_scroll(parent,props)
+local appearanceScroll=NExisUI._scroll
+function NExisUI:_scroll(parent,props)
 	return self:_registerAppearance(appearanceScroll(self,parent,props),"scroll")
 end
-local appearancePaint=DockUI._paint
-function DockUI:_paint(obj,property,token)
+local appearancePaint=NExisUI._paint
+function NExisUI:_paint(obj,property,token)
 	appearancePaint(self,obj,property,token)
 	if property=="BackgroundColor3" and obj:IsA("TextBox") and not (self.appearanceObjects and self.appearanceObjects[obj]) then
 		self:_registerAppearance(obj,"control",obj.BackgroundTransparency)
 	end
 end
-function DockUI:RegisterAppearance(name,values)
+function NExisUI:RegisterAppearance(name,values)
 	if type(name)~="string" or #name<1 or #name>48 or name=="Custom" or type(values)~="table" then return false,"Invalid appearance preset" end
 	self.customAppearances=self.customAppearances or {}
 	local base=APPEARANCES[values.preset] or self.customAppearances[values.preset] or APPEARANCE_DEFAULT
 	self.customAppearances[name]=normalizeAppearance(values,base)
 	return true
 end
-function DockUI:GetAppearances()
+function NExisUI:GetAppearances()
 	local out={};for name in pairs(APPEARANCES) do table.insert(out,name) end
 	for name in pairs(self.customAppearances or {}) do if not APPEARANCES[name] then table.insert(out,name) end end
 	table.sort(out);return out
 end
-function DockUI:GetAppearance()
+function NExisUI:GetAppearance()
 	return appearanceCopy(self.appearance or APPEARANCE_DEFAULT),self.appearanceName or "Square"
 end
-function DockUI:_updateNavCanvas(scroll,strip)
+function NExisUI:_updateNavCanvas(scroll,strip)
 	local vertical=self.appearance and self.appearance.navigation~="Top"
 	local extent=strip.AbsoluteContentSize
 	scroll.CanvasSize=vertical and offset(0,extent.Y+8) or offset(extent.X+8,0)
 end
-function DockUI:_applyChrome()
+function NExisUI:_applyChrome()
 	if self.unloaded or not self.pinnedList then return end
 	local a=self.appearance or APPEARANCE_DEFAULT
 	local margin=math.max(a.windowPadding,math.floor(a.windowRadius*.27))
@@ -2641,7 +2642,7 @@ function DockUI:_applyChrome()
 	self:_updateNavCanvas(self.tabList,self.navStrip)
 	self:_updateNavCanvas(self.pinnedList,self.pinnedStrip)
 end
-function DockUI:_applyAppearance()
+function NExisUI:_applyAppearance()
 	for obj,entry in pairs(self.appearanceObjects or {}) do
 		if obj.Parent then self:_applyAppearanceObject(obj,entry) else self.appearanceObjects[obj]=nil end
 	end
@@ -2654,7 +2655,7 @@ function DockUI:_applyAppearance()
 	-- Subscribers are internal controls or developer callbacks.
 	for _,callback in ipairs(self.appearanceListeners or {}) do call(callback,self:GetAppearance()) end
 end
-function DockUI:SetAppearance(value)
+function NExisUI:SetAppearance(value)
 	local a,name
 	if type(value)=="string" then
 		a=(self.customAppearances and self.customAppearances[value]) or APPEARANCES[value]
@@ -2667,15 +2668,15 @@ function DockUI:SetAppearance(value)
 	self.appearance=a;self.appearanceName=name;self:_applyAppearance()
 	return true
 end
-function DockUI:PatchAppearance(values)
+function NExisUI:PatchAppearance(values)
 	if type(values)~="table" then return false,"Expected appearance options" end
 	self.appearance=normalizeAppearance(values,self.appearance or APPEARANCE_DEFAULT)
 	self.appearanceName="Custom";self:_applyAppearance();return true
 end
-function DockUI:SetCornerRadius(radius)
+function NExisUI:SetCornerRadius(radius)
 	return self:PatchAppearance({windowRadius=radius,panelRadius=radius,controlRadius=radius,indicatorRadius=radius,imageRadius=radius})
 end
-function DockUI:OnAppearanceChanged(callback)
+function NExisUI:OnAppearanceChanged(callback)
 	assert(type(callback)=="function","Expected callback")
 	self.appearanceListeners=self.appearanceListeners or {}
 	table.insert(self.appearanceListeners,callback)
@@ -2689,7 +2690,7 @@ local function imageUri(value)
 	end
 	return ""
 end
-function DockUI:SetIdentity(options)
+function NExisUI:SetIdentity(options)
 	options=options or {}
 	if options.title~=nil then self:SetTitle(options.title) end
 	local player=Players.LocalPlayer
@@ -2705,12 +2706,12 @@ function DockUI:SetIdentity(options)
 	self.profileLetter.Text=string.upper(string.sub(self.title,1,1))
 	return self
 end
-local appearanceNew=DockUI.new
-function DockUI.new(options)
+local appearanceNew=NExisUI.new
+function NExisUI.new(options)
 	options=options or {}
 	local ui=appearanceNew(options)
 	ui.appearance=appearanceCopy(APPEARANCE_DEFAULT);ui.appearanceName="Square"
-	ui.hideButton=ui.titleBar.Parent:FindFirstChild("DockUIHide")
+	ui.hideButton=ui.titleBar.Parent:FindFirstChild("NExisUIHide")
 	-- Older constructors already expose title/lock controls; locate hide via explicit name below.
 	ui.profileIcon=ui:_frame(ui.titleBar.Parent,{Position=offset(8,8),Size=offset(52,52),Visible=false},"field")
 	ui:_registerAppearance(ui.profileIcon,"image",0)
@@ -2728,8 +2729,8 @@ function DockUI.new(options)
 	if options.appearanceSettings then ui:CreateAppearanceTab("Appearance",type(options.appearanceSettings)=="table" and options.appearanceSettings or {}) end
 	return ui
 end
-local appearanceTab=DockUI.Tab
-function DockUI:Tab(name,pinned)
+local appearanceTab=NExisUI.Tab
+function NExisUI:Tab(name,pinned)
 	local tab=appearanceTab(self,name)
 	if pinned~=nil then tab.pinned=pinned==true end
 	if self.pinnedList then self:_applyChrome() end
@@ -2752,8 +2753,8 @@ function Manager:SetAppearance(value)
 	if ok then self.appearanceDefault=value end
 	return ok
 end
-local appearanceManager=DockUI.newManager
-function DockUI.newManager(options)
+local appearanceManager=NExisUI.newManager
+function NExisUI.newManager(options)
 	local manager=appearanceManager(options)
 	manager.appearanceDefault=options and options.appearance
 	return manager
@@ -2764,8 +2765,8 @@ function Manager:CreateWindow(id,options,builder)
 	if opts.appearance==nil then opts.appearance=self.appearanceDefault end
 	return appearanceCreateWindow(self,id,opts,builder)
 end
-local validateAppearanceLayout=DockUI.ValidateLayout
-function DockUI.ValidateLayout(data)
+local validateAppearanceLayout=NExisUI.ValidateLayout
+function NExisUI.ValidateLayout(data)
 	local clean,err=validateAppearanceLayout(data)
 	if not clean then return nil,err end
 	if type(data.appearance)=="table" then
@@ -2783,8 +2784,8 @@ function DockUI.ValidateLayout(data)
 	end
 	return clean
 end
-local snapshotAppearance=DockUI.GetLayout
-function DockUI:GetLayout()
+local snapshotAppearance=NExisUI.GetLayout
+function NExisUI:GetLayout()
 	local data=snapshotAppearance(self)
 	data.appearance=appearanceCopy(self.appearance or APPEARANCE_DEFAULT)
 	data.appearance.name=self.appearanceName or "Square"
@@ -2792,9 +2793,9 @@ function DockUI:GetLayout()
 	for _,tab in ipairs(self.tabs) do if tab.pinned then table.insert(data.pinnedTabs,tab.name) end end
 	return data
 end
-local restoreAppearance=DockUI.ApplyLayout
-function DockUI:ApplyLayout(data)
-	local clean,err=DockUI.ValidateLayout(data)
+local restoreAppearance=NExisUI.ApplyLayout
+function NExisUI:ApplyLayout(data)
+	local clean,err=NExisUI.ValidateLayout(data)
 	if not clean then return false,err end
 	local ok,err=restoreAppearance(self,clean)
 	if not ok then return false,err end
@@ -2804,12 +2805,12 @@ function DockUI:ApplyLayout(data)
 	if clean.appearance then self:SetAppearance(clean.appearance) else self:_applyChrome() end
 	return true
 end
-historyWrap(DockUI,"SetAppearance",function(ui) return ui end)
-historyWrap(DockUI,"PatchAppearance",function(ui) return ui end)
-historyWrap(DockUI,"ApplyLayout",function(ui) return ui end)
+historyWrap(NExisUI,"SetAppearance",function(ui) return ui end)
+historyWrap(NExisUI,"PatchAppearance",function(ui) return ui end)
+historyWrap(NExisUI,"ApplyLayout",function(ui) return ui end)
 historyWrap(Tab,"SetPinned",function(tab) return tab.ui end)
-local appearanceCleanup=DockUI._cleanup
-function DockUI:_cleanup()
+local appearanceCleanup=NExisUI._cleanup
+function NExisUI:_cleanup()
 	if self.unloaded then return end
 	appearanceCleanup(self)
 	if self.appearanceObjects then table.clear(self.appearanceObjects) end
@@ -2902,7 +2903,7 @@ function Panel:ButtonGroup(actions,options)
 	row:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize);resize()
 	return buttons
 end
-function DockUI:SetAccentColor(color)
+function NExisUI:SetAccentColor(color)
 	if typeof(color)~="Color3" then return false end
 	local tokens={}
 	for key,value in pairs(self.palette) do tokens[key]=value end
@@ -2975,7 +2976,7 @@ function Panel:AppearanceControls(options)
 	self.frame.Destroying:Connect(unsubscribe)
 	return controls
 end
-function DockUI:CreateAppearanceTab(name,options)
+function NExisUI:CreateAppearanceTab(name,options)
 	options=options or {}
 	local tab=self:Tab(name or "Appearance",options.pinned~=false)
 	local panel=tab:GetPanel("_appearance_controls")
@@ -2984,7 +2985,7 @@ function DockUI:CreateAppearanceTab(name,options)
 	panel:AppearanceControls(options)
 	if options.preview~=false then
 		local preview=tab:Dock("Live preview",{id="_appearance_preview",side="right"})
-		preview:Hub("DockUI","")
+		preview:Hub("NExisUI","")
 		preview:Label("Changes are applied immediately to this window and its docks.")
 		preview:Badge("Ready","ok");preview:Badge("Warning","warn")
 		preview:Button("Primary action",function() self:Notify("Preview action") end,"primary")
@@ -2998,7 +2999,7 @@ function DockUI:CreateAppearanceTab(name,options)
 end
 
 -- v1.2.0: local icon renderer, compatible with Footagesus Icons v2 data.
-DockUI.VERSION="1.2.0"
+NExisUI.VERSION="1.2.0"
 local BUILTIN_ICONS={
 	["house"]="rbxassetid://98755624629571",
 	["info"]="rbxassetid://124560466474914",
@@ -3081,7 +3082,7 @@ local function iconData(v)
  if not uri then return nil end
  return {Image=uri,ImageRectSize=iconVector(meta.ImageRectSize),ImageRectOffset=iconVector(meta.ImageRectPosition or meta.ImageRectOffset)}
 end
-function DockUI:ResolveIcon(name,pack)
+function NExisUI:ResolveIcon(name,pack)
  if type(name)~="string" or #name>100 then return nil end
  local explicit,n=name:match("^([%w_-]+):([%w_-]+)$")
  if explicit then pack=explicit;name=n end
@@ -3100,7 +3101,7 @@ function DockUI:ResolveIcon(name,pack)
  local localPack=self.iconPacks and self.iconPacks[pack]
  return iconData(localPack and localPack[name] or BUILTIN_ICONS[name])
 end
-function DockUI:GetIconPacks()
+function NExisUI:GetIconPacks()
  local names={lucide=true}
  for k in pairs(self.iconPacks or {}) do names[k]=true end
  local types=self.iconProvider and self.iconProvider.IconsType
@@ -3112,14 +3113,14 @@ function DockUI:GetIconPacks()
  end
  local out={};for k in pairs(names) do table.insert(out,k) end;table.sort(out);return out
 end
-function DockUI:_renderIconBinding(button,entry)
+function NExisUI:_renderIconBinding(button,entry)
  if entry.overlay then discard(self,entry.overlay);entry.overlay=nil end
  button.TextTransparency=entry.original
  if self.iconsEnabled==false then return end
  local d=self:ResolveIcon(entry.name,entry.pack)
  if not d then return end
  local n=entry.size or self.iconSize or 16
- local layer=make("Frame",{Name="DockUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
+ local layer=make("Frame",{Name="NExisUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
  entry.overlay=layer
  local image=make("ImageLabel",{Name="Glyph",BackgroundTransparency=1,Active=false,Size=offset(n,n),
   AnchorPoint=Vector2.new(entry.only and .5 or 0,.5),Position=entry.only and UDim2.fromScale(.5,.5) or UDim2.new(0,5,.5,0),
@@ -3133,7 +3134,7 @@ function DockUI:_renderIconBinding(button,entry)
  end
  button.TextTransparency=1
 end
-function DockUI:BindIcon(button,name,options)
+function NExisUI:BindIcon(button,name,options)
  options=options or {};self.iconBindings=self.iconBindings or {}
  local entry=self.iconBindings[button]
  if not entry then
@@ -3153,34 +3154,34 @@ function DockUI:BindIcon(button,name,options)
  self:_renderIconBinding(button,entry)
  return button
 end
-function DockUI:_refreshIcons()
+function NExisUI:_refreshIcons()
  for button,entry in pairs(self.iconBindings or {}) do
   if button.Parent then self:_renderIconBinding(button,entry) else self.iconBindings[button]=nil end
  end
  self:_applyChrome()
 end
-function DockUI:SetIconProvider(provider)
+function NExisUI:SetIconProvider(provider)
  if provider~=nil and (type(provider)~="table" or (type(provider.Icon2)~="function" and type(provider.GetIcon)~="function")) then return false,"Invalid icon provider" end
  self.iconProvider=provider;self:_refreshIcons();return true
 end
-function DockUI:RegisterIconPack(name,icons)
+function NExisUI:RegisterIconPack(name,icons)
  if type(name)~="string" or not name:match("^[%w_-]+$") or type(icons)~="table" then return false,"Invalid icon pack" end
  local pack={}
  for k,v in pairs(icons) do if type(k)=="string" and iconData(v) then pack[k]=v end end
  self.iconPacks=self.iconPacks or {};self.iconPacks[string.lower(name)]=pack;self:_refreshIcons();return true
 end
-function DockUI:SetIconPack(name)
+function NExisUI:SetIconPack(name)
  if type(name)~="string" or #name>48 or not name:match("^[%w_-]+$") then return false,"Invalid icon pack" end
  self.iconPack=string.lower(name);self:_refreshIcons();return true
 end
-function DockUI:SetIconsEnabled(enabled)
+function NExisUI:SetIconsEnabled(enabled)
  self.iconsEnabled=enabled==true;self:_refreshIcons();return self
 end
-function DockUI:SetIconSize(n)
+function NExisUI:SetIconSize(n)
  self.iconSize=math.floor(bounded(n,16,12,24)+.5);self:_refreshIcons();return self
 end
-local iconChrome=DockUI._applyChrome
-function DockUI:_applyChrome()
+local iconChrome=NExisUI._applyChrome
+function NExisUI:_applyChrome()
  iconChrome(self)
  if self.appearance and self.appearance.navigation=="Top" and self.iconsEnabled~=false then
   for _,tab in ipairs(self.tabs) do
@@ -3194,8 +3195,8 @@ end
 function Panel:SetIcon(name)
  self.icon=name;self.ui:BindIcon(self.header,name);return self
 end
-local iconTab=DockUI.Tab
-function DockUI:Tab(name,options,icon)
+local iconTab=NExisUI.Tab
+function NExisUI:Tab(name,options,icon)
  local pinned=options
  if type(options)=="table" then pinned=options.pinned;icon=options.icon end
  local tab=iconTab(self,name,pinned)
@@ -3217,8 +3218,8 @@ function Panel:_refresh()
  ui:BindIcon(self.collapse,self.collapsed and "plus" or "minus",{only=true,size=14})
  ui:BindIcon(self.grip,"grip",{only=true,size=12})
 end
-local iconLock=DockUI.SetLocked
-function DockUI:SetLocked(value)
+local iconLock=NExisUI.SetLocked
+function NExisUI:SetLocked(value)
  iconLock(self,value)
  self:BindIcon(self.lockButton,self.locked and "lock" or "lock-open",{only=true})
 end
@@ -3240,8 +3241,8 @@ function Panel:AppearanceControls(options)
  controls.iconPack=self:Dropdown("Icon pack",ui:GetIconPacks(),ui.iconPack or "lucide",function(v) ui:SetIconPack(v) end)
  return controls
 end
-local iconNew=DockUI.new
-function DockUI.new(options)
+local iconNew=NExisUI.new
+function NExisUI.new(options)
  options=options or {};local opts=copyDict(options);opts.appearanceSettings=nil;local ui=iconNew(opts)
  ui.iconsEnabled=options.iconsEnabled~=false
  ui.iconSize=math.floor(bounded(options.iconSize,16,12,24)+.5)
@@ -3254,15 +3255,15 @@ function DockUI.new(options)
  if options.appearanceSettings then ui:CreateAppearanceTab("Appearance",type(options.appearanceSettings)=="table" and options.appearanceSettings or {}) end
  return ui
 end
-local iconCleanup=DockUI._cleanup
-function DockUI:_cleanup()
+local iconCleanup=NExisUI._cleanup
+function NExisUI:_cleanup()
  iconCleanup(self)
  if self.iconBindings then table.clear(self.iconBindings) end
  self.iconProvider=nil
 end
 -- Icon preferences travel with manual, local snapshots.
-local validateIcons=DockUI.ValidateLayout
-function DockUI.ValidateLayout(data)
+local validateIcons=NExisUI.ValidateLayout
+function NExisUI.ValidateLayout(data)
  local clean,err=validateIcons(data)
  if not clean then return nil,err end
  if type(data.icons)=="table" then
@@ -3272,15 +3273,15 @@ function DockUI.ValidateLayout(data)
  end
  return clean
 end
-local iconSnapshot=DockUI.GetLayout
-function DockUI:GetLayout()
+local iconSnapshot=NExisUI.GetLayout
+function NExisUI:GetLayout()
  local data=iconSnapshot(self)
  data.icons={enabled=self.iconsEnabled~=false,size=self.iconSize or 16,pack=self.iconPack or "lucide"}
  return data
 end
-local iconRestore=DockUI.ApplyLayout
-function DockUI:ApplyLayout(data)
- local clean,err=DockUI.ValidateLayout(data)
+local iconRestore=NExisUI.ApplyLayout
+function NExisUI:ApplyLayout(data)
+ local clean,err=NExisUI.ValidateLayout(data)
  if not clean then return false,err end
  local ok,why=iconRestore(self,clean)
  if not ok then return false,why end
@@ -3292,7 +3293,7 @@ function DockUI:ApplyLayout(data)
 end
 
 -- v1.3.0: detached docks, window-edge and viewport-edge placement.
-DockUI.VERSION="1.3.0"
+NExisUI.VERSION="1.3.0"
 local EXT_EDGES={left=true,right=true,top=true,bottom=true}
 local function externalState(source)
  if type(source)~="table" then return nil end
@@ -3305,7 +3306,7 @@ end
 local function contains(at,p,s)
  return at.X>=p.X and at.Y>=p.Y and at.X<=p.X+s.X and at.Y<=p.Y+s.Y
 end
-function DockUI:_ensureExternalLayer()
+function NExisUI:_ensureExternalLayer()
  if self.externalLayer then return self.externalLayer end
  self.externalLayer=self:_frame(self.root,{Name="DetachedDocks",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
   ClipsDescendants=false,Active=false,ZIndex=20})
@@ -3314,7 +3315,7 @@ function DockUI:_ensureExternalLayer()
  self.externalPreviewText=self:_text(self.externalPreview,"",{Size=UDim2.fromScale(1,1),TextXAlignment=Enum.TextXAlignment.Center,Active=false},"text")
  return self.externalLayer
 end
-function DockUI:_externalRect(panel,state)
+function NExisUI:_externalRect(panel,state)
  local v=self.root.AbsoluteSize
  if v.X<=1 or v.Y<=1 then return nil end
  local w=math.clamp(panel.floatW,math.min(210,v.X),v.X)
@@ -3339,7 +3340,7 @@ function DockUI:_externalRect(panel,state)
  end
  return {x=math.clamp(x,0,math.max(0,v.X-w)),y=math.clamp(y,0,math.max(0,v.Y-h)),w=w,h=h}
 end
-function DockUI:_placeExternal(panel)
+function NExisUI:_placeExternal(panel)
  if not panel.external or panel.destroyed or self.unloaded then return end
  local layer=self:_ensureExternalLayer()
  if panel.frame.Parent~=layer then panel.frame.Parent=layer end
@@ -3349,13 +3350,13 @@ function DockUI:_placeExternal(panel)
  if panel.external.mode=="floating" then panel.external.x=r.x;panel.external.y=r.y end
  panel.frame.Position=offset(r.x,r.y);panel.frame.Size=offset(r.w,r.h)
 end
-function DockUI:_layoutExternal()
+function NExisUI:_layoutExternal()
  if self.unloaded then return end
  for _,tab in ipairs(self.tabs) do
   for _,p in ipairs(tab.panels) do if p.external then self:_placeExternal(p) end end
  end
 end
-function DockUI:_externalHit(at)
+function NExisUI:_externalHit(at)
  local best
  for _,tab in ipairs(self.tabs) do
   for _,p in ipairs(tab.panels) do
@@ -3461,7 +3462,7 @@ function Tab:Dock(title,options)
  return p
 end
 -- Determine edge targets using pointer coordinates, independently of the internal tree.
-function DockUI:_externalTarget(at,panel,x,y)
+function NExisUI:_externalTarget(at,panel,x,y)
  local v=self.root.AbsoluteSize;local q=at-self.root.AbsolutePosition
  local margin=24
  local best,dist
@@ -3481,7 +3482,7 @@ function DockUI:_externalTarget(at,panel,x,y)
  end
  return best
 end
-function DockUI:_showExternalPreview(panel,state,internal)
+function NExisUI:_showExternalPreview(panel,state,internal)
  if not self.externalPreview then return end
  local preview=self.externalPreview
  if not state and not internal then preview.Visible=false;return end
@@ -3560,17 +3561,17 @@ function Panel:_drag(input)
   if startPlacement~=finishPlacement then ui:Emit("panel.placement",self,finishPlacement,startPlacement) end
  end)
 end
-local externalMove=DockUI._moveWindow
-function DockUI:_moveWindow(...)
+local externalMove=NExisUI._moveWindow
+function NExisUI:_moveWindow(...)
  externalMove(self,...)
  if self.externalLayer then self:_layoutExternal() end
 end
-local externalVisible=DockUI.SetVisible
-function DockUI:SetVisible(value)
+local externalVisible=NExisUI.SetVisible
+function NExisUI:SetVisible(value)
  externalVisible(self,value)
  self:_layoutExternal()
 end
-function DockUI:SetExternalKeepVisible(value)
+function NExisUI:SetExternalKeepVisible(value)
  self.externalKeepVisible=value==true;self:_layoutExternal();return self
 end
 local externalFocus=Panel.Focus
@@ -3582,7 +3583,7 @@ function Panel:Focus()
  pcall(function() game:GetService("GuiService").SelectedObject=self.header end)
  return true
 end
-function DockUI:GetDetachedDocks()
+function NExisUI:GetDetachedDocks()
  local out={}
  for _,t in ipairs(self.tabs) do
   for _,p in ipairs(t.panels) do if p.external then table.insert(out,p) end end
@@ -3595,8 +3596,8 @@ function Panel:AppearanceControls(options)
  controls.externalKeepVisible=self:Toggle("Keep detached docks visible",self.ui.externalKeepVisible==true,function(v) self.ui:SetExternalKeepVisible(v) end)
  return controls
 end
-local externalNew=DockUI.new
-function DockUI.new(options)
+local externalNew=NExisUI.new
+function NExisUI.new(options)
  local opts=copyDict(options);opts.appearanceSettings=nil
  local ui=externalNew(opts)
  ui.externalKeepVisible=options and options.externalKeepVisible==true or false
@@ -3607,8 +3608,8 @@ function DockUI.new(options)
  if options and options.appearanceSettings then ui:CreateAppearanceTab("Appearance",type(options.appearanceSettings)=="table" and options.appearanceSettings or {}) end
  return ui
 end
-local externalValidate=DockUI.ValidateLayout
-function DockUI.ValidateLayout(data)
+local externalValidate=NExisUI.ValidateLayout
+function NExisUI.ValidateLayout(data)
  local clean,err=externalValidate(data)
  if not clean then return nil,err end
  clean.externalKeepVisible=data.externalKeepVisible==true
@@ -3622,8 +3623,8 @@ function DockUI.ValidateLayout(data)
  end
  return clean
 end
-local externalSnapshot=DockUI.GetLayout
-function DockUI:GetLayout()
+local externalSnapshot=NExisUI.GetLayout
+function NExisUI:GetLayout()
  local data=externalSnapshot(self)
  data.externalKeepVisible=self.externalKeepVisible==true
  for _,t in ipairs(self.tabs) do
@@ -3633,9 +3634,9 @@ function DockUI:GetLayout()
  end
  return data
 end
-local externalRestore=DockUI.ApplyLayout
-function DockUI:ApplyLayout(data)
- local clean,err=DockUI.ValidateLayout(data)
+local externalRestore=NExisUI.ApplyLayout
+function NExisUI:ApplyLayout(data)
+ local clean,err=NExisUI.ValidateLayout(data)
  if not clean then return false,err end
  self:_cancelGesture()
  for _,t in ipairs(self.tabs) do
@@ -3670,10 +3671,10 @@ end
 for _,name in ipairs({"Detach","DockOutside","DockScreen","ReturnToWindow","Dock","Float","Split","SetCollapsed"}) do
  historyWrap(Panel,name,function(p) return p.ui end)
 end
-historyWrap(DockUI,"ApplyLayout",function(ui) return ui end)
-historyWrap(DockUI,"SetExternalKeepVisible",function(ui) return ui end)
-local externalInvariants=DockUI.ValidateInvariants
-function DockUI:ValidateInvariants()
+historyWrap(NExisUI,"ApplyLayout",function(ui) return ui end)
+historyWrap(NExisUI,"SetExternalKeepVisible",function(ui) return ui end)
+local externalInvariants=NExisUI.ValidateInvariants
+function NExisUI:ValidateInvariants()
  local ok,issues=externalInvariants(self)
  for _,t in ipairs(self.tabs) do
   for _,p in ipairs(t.panels) do
@@ -3687,7 +3688,7 @@ end
 
 -- v1.4.0: custom window surfaces and native GUI mounting.
 do
- DockUI.VERSION="1.4.0"
+ NExisUI.VERSION="1.4.0"
  local function chromeOptions(options,previous)
   local out=copyDict(previous)
   for _,key in ipairs({"TitleBar","Border","Background","Draggable","Dockable","Resizable"}) do
@@ -3722,8 +3723,8 @@ do
    if e then e.customInvisible=not c.Border;panel.ui:_applyAppearanceObject(stroke,e) else stroke.Enabled=c.Border end
   end
  end
- local previousStyle=DockUI._applyAppearanceObject
- function DockUI:_applyAppearanceObject(obj,entry)
+ local previousStyle=NExisUI._applyAppearanceObject
+ function NExisUI:_applyAppearanceObject(obj,entry)
   previousStyle(self,obj,entry)
   if obj.Parent and entry.customInvisible then
    if entry.role=="stroke" then obj.Enabled=false else obj.BackgroundTransparency=1 end
@@ -3784,10 +3785,10 @@ do
   local s=self.frame.AbsoluteSize
   return {x=p.X,y=p.Y,w=s.X,h=s.Y}
  end
- function DockUI:GetRootContainer() return self.root end
- function DockUI:GetWindowContainer() return self.main end
- function DockUI:GetContentContainer() return self.workspace end
- function DockUI:CreateWindow(options)
+ function NExisUI:GetRootContainer() return self.root end
+ function NExisUI:GetWindowContainer() return self.main end
+ function NExisUI:GetContentContainer() return self.workspace end
+ function NExisUI:CreateWindow(options)
   assert(type(options)=="table","Expected window options")
   self.customWindowSerial=(self.customWindowSerial or 0)+1
   local title=options.Title or options.title or "Custom window"
@@ -3805,9 +3806,9 @@ do
   return panel
  end
  -- GUI constructors for advanced users; no auto-layout or hidden network dependencies.
- function DockUI:CreateNative(class,parent,properties,styleRole)
+ function NExisUI:CreateNative(class,parent,properties,styleRole)
   assert(type(class)=="string" and parent~=nil,"Expected native class and parent")
-  assert(parent==self.root or parent:IsDescendantOf(self.root),"Native parent must belong to this DockUI")
+  assert(parent==self.root or parent:IsDescendantOf(self.root),"Native parent must belong to this NExisUI")
   local props=copyDict(properties);props.Parent=nil
   local obj=make(class,props,parent)
   if styleRole then self:StyleObject(obj,styleRole) end
@@ -3819,8 +3820,8 @@ do
   return previousDestroy(self)
  end
  -- Persist declarative chrome only; native instances and callbacks are never serialized.
- local previousValidate=DockUI.ValidateLayout
- function DockUI.ValidateLayout(data)
+ local previousValidate=NExisUI.ValidateLayout
+ function NExisUI.ValidateLayout(data)
   local clean,err=previousValidate(data)
   if not clean then return nil,err end
   for name,records in pairs(clean.tabs) do
@@ -3832,17 +3833,17 @@ do
   end
   return clean
  end
- local previousSnapshot=DockUI.GetLayout
- function DockUI:GetLayout()
+ local previousSnapshot=NExisUI.GetLayout
+ function NExisUI:GetLayout()
   local data=previousSnapshot(self)
   for _,t in ipairs(self.tabs) do for _,p in ipairs(t.panels) do
    if p.customChrome then data.tabs[t.name][p.id].chrome=p:GetChrome() end
   end end
   return data
  end
- local previousRestore=DockUI.ApplyLayout
- function DockUI:ApplyLayout(data)
-  local clean,err=DockUI.ValidateLayout(data)
+ local previousRestore=NExisUI.ApplyLayout
+ function NExisUI:ApplyLayout(data)
+  local clean,err=NExisUI.ValidateLayout(data)
   if not clean then return false,err end
   local ok,why=previousRestore(self,clean)
   if not ok then return false,why end
@@ -3855,31 +3856,31 @@ do
   return true
  end
  historyWrap(Panel,"SetChrome",function(p) return p.ui end)
- historyWrap(DockUI,"ApplyLayout",function(ui) return ui end)
+ historyWrap(NExisUI,"ApplyLayout",function(ui) return ui end)
 end
 
 -- v1.5.0: component SDK with scoped state and lifetime.
 do
- DockUI.VERSION="1.5.0"
+ NExisUI.VERSION="1.5.0"
  local registry={}
  local Context,Component={},{}
  Context.__index=Context;Component.__index=Component
- DockUI.ComponentContext=Context
+ NExisUI.ComponentContext=Context
  local function validComponentName(name)
   return type(name)=="string" and #name>0 and #name<=80 and name:match("^[%w_./%-]+$")~=nil
  end
- function DockUI:RegisterComponent(name,builder)
+ function NExisUI:RegisterComponent(name,builder)
   if not validComponentName(name) or type(builder)~="function" then return false,"Invalid component name or builder" end
   local target
-  if self==DockUI then target=registry else self.componentRegistry=self.componentRegistry or {};target=self.componentRegistry end
+  if self==NExisUI then target=registry else self.componentRegistry=self.componentRegistry or {};target=self.componentRegistry end
   target[name]=builder;return true
  end
- function DockUI:UnregisterComponent(name)
-  local target=self==DockUI and registry or self.componentRegistry
+ function NExisUI:UnregisterComponent(name)
+  local target=self==NExisUI and registry or self.componentRegistry
   if not target or not target[name] then return false end
   target[name]=nil;return true
  end
- function DockUI:GetComponents()
+ function NExisUI:GetComponents()
   local names={};for k in pairs(registry) do names[k]=true end
   for k in pairs(self.componentRegistry or {}) do names[k]=true end
   local out={};for k in pairs(names) do table.insert(out,k) end;table.sort(out);return out
@@ -4012,7 +4013,7 @@ do
   if not fromHost and self.row and self.row.Parent then discard(self.ui,self.row) end
  end
  function Component:Destroy() self:_dispose(false) end
- function DockUI:MountComponent(name,parent,props,options)
+ function NExisUI:MountComponent(name,parent,props,options)
   local builder=(self.componentRegistry and self.componentRegistry[name]) or registry[name]
   if not builder then return nil,"Unknown component: "..tostring(name) end
   if self.unloaded or self.frameworkClosing or self.releaseClosing or not parent or not (parent==self.root or parent:IsDescendantOf(self.root)) then return nil,"Invalid component parent" end
@@ -4047,7 +4048,7 @@ end
 
 -- v1.6.0: retained layout engine for native surfaces and components.
 do
- DockUI.VERSION="1.6.0"
+ NExisUI.VERSION="1.6.0"
  local Layout={};Layout.__index=Layout
  local MODES={Horizontal=true,Vertical=true,Grid=true,Absolute=true,Overlay=true,Flex=true}
  local function number(v,default,min,max) return bounded(v,default,min or 0,max or 10000) end
@@ -4228,11 +4229,11 @@ do
   table.clear(self.items);table.clear(self.byObject)
   if self.ui.layouts and self.ui.layouts[self.parent]==self then self.ui.layouts[self.parent]=nil end
  end
- function DockUI:CreateLayout(parent,opts)
+ function NExisUI:CreateLayout(parent,opts)
   assert(not self.unloaded and parent and parent:IsA("GuiObject") and (parent==self.root or parent:IsDescendantOf(self.root)),"Invalid layout parent")
   assert(not parent:FindFirstChildOfClass("UIListLayout") and not parent:FindFirstChildOfClass("UIGridLayout"),"Use an unmanaged native container")
   self.layouts=self.layouts or {}
-  assert(not self.layouts[parent],"Container already has a DockUI layout")
+  assert(not self.layouts[parent],"Container already has a NExisUI layout")
   local layout=setmetatable({ui=self,parent=parent,options=normalizeLayout(opts),items={},byObject={},serial=0},Layout)
   self.layouts[parent]=layout
   layout.resize=parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() layout:Update() end)
@@ -4244,14 +4245,14 @@ do
   local parent=self.nativeCanvas or self:_row(number(options.Height,160,1,2000))
   return self.ui:CreateLayout(parent,options)
  end
- function DockUI.ComponentContext:Layout(options,parent)
+ function NExisUI.ComponentContext:Layout(options,parent)
   parent=parent or self.root
   assert(parent==self.root or parent:IsDescendantOf(self.root),"Layout parent outside component")
   local layout=self.ui:CreateLayout(parent,options)
   self:OnCleanup(function() layout:Destroy() end);return layout
  end
- local cleanup=DockUI._cleanup
- function DockUI:_cleanup()
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
   if self.layouts then
    local all={};for _,v in pairs(self.layouts) do table.insert(all,v) end
    for _,v in ipairs(all) do v:Destroy() end
@@ -4262,10 +4263,10 @@ end
 
 -- v1.7.0: native retained DrawList. No executor Drawing API or network access.
 do
- DockUI.VERSION="1.7.0"
+ NExisUI.VERSION="1.7.0"
  local Draw,Shape={},{}
  Draw.__index=Draw;Shape.__index=Shape
- DockUI.DrawList=Draw;DockUI.DrawShape=Shape
+ NExisUI.DrawList=Draw;NExisUI.DrawShape=Shape
  local WHITE=Color3.fromRGB(255,255,255)
  local function n(v,default,min,max) return bounded(v,default,min or -10000,max or 10000) end
  local function opacity(s) return 1-n(s.Opacity,1,0,1) end
@@ -4455,7 +4456,7 @@ do
   if not fromCanvas and self.row and self.row.Parent then discard(self.ui,self.row) end
  end
  function Draw:Destroy() self:_dispose(false) end
- function DockUI:CreateDrawList(parent,options)
+ function NExisUI:CreateDrawList(parent,options)
   assert(not self.unloaded and parent and parent:IsA("GuiObject") and (parent==self.root or parent:IsDescendantOf(self.root)),"Invalid DrawList parent")
   options=options or {}
   local canvas=make("Frame",{Name="DrawList",Position=options.Position or offset(0,0),Size=options.Size or UDim2.fromScale(1,1),
@@ -4473,14 +4474,14 @@ do
   if not self.nativeCanvas then self.defaultDraw.row=parent end
   return self.defaultDraw
  end
- function DockUI.ComponentContext:DrawList(options,parent)
+ function NExisUI.ComponentContext:DrawList(options,parent)
   parent=parent or self.root
   assert(parent==self.root or parent:IsDescendantOf(self.root),"DrawList parent outside component")
   local d=self.ui:CreateDrawList(parent,options)
   self:OnCleanup(function() d:Destroy() end);return d
  end
- local cleanup=DockUI._cleanup
- function DockUI:_cleanup()
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
   if self.drawLists then
    local all={};for d in pairs(self.drawLists) do table.insert(all,d) end
    for _,d in ipairs(all) do d:Destroy() end
@@ -4491,13 +4492,13 @@ end
 
 -- v1.8.0: local events, scoped resources, animation and pointer interactions.
 do
- DockUI.VERSION="1.8.0"
+ NExisUI.VERSION="1.8.0"
  local Signal,Scope,Animation,Interaction={},{},{},{}
  Signal.__index=Signal;Scope.__index=Scope;Animation.__index=Animation;Interaction.__index=Interaction
  local function stableValues(map)
   local out={};for _,v in pairs(map or {}) do table.insert(out,v) end;return out
  end
- function DockUI.CreateSignal()
+ function NExisUI.CreateSignal()
   return setmetatable({listeners={},Destroyed=false},Signal)
  end
  function Signal:Connect(callback)
@@ -4526,26 +4527,26 @@ do
   for _,c in ipairs(self.listeners) do c.Connected=false;c.callback=nil end
   table.clear(self.listeners)
  end
- function DockUI:_getEvent(name,create)
+ function NExisUI:_getEvent(name,create)
   assert(type(name)=="string" and #name>0 and #name<=120,"Invalid event name")
   self.events=self.events or {}
-  if create and not self.events[name] then self.events[name]=DockUI.CreateSignal() end
+  if create and not self.events[name] then self.events[name]=NExisUI.CreateSignal() end
   return self.events[name]
  end
- function DockUI:On(name,callback)
+ function NExisUI:On(name,callback)
   assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
   return self:_getEvent(name,true):Connect(callback)
  end
- function DockUI:Once(name,callback)
+ function NExisUI:Once(name,callback)
   assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
   return self:_getEvent(name,true):Once(callback)
  end
- function DockUI:Emit(name,...)
+ function NExisUI:Emit(name,...)
   if self.unloaded then return end
   local event=self:_getEvent(name,false);if event then event:Fire(...) end
  end
  -- Scopes own only explicitly tracked resources.
- function DockUI:CreateScope(owner)
+ function NExisUI:CreateScope(owner)
   assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
   if owner then assert(owner==self.root or owner:IsDescendantOf(self.root),"Scope owner outside UI") end
   local s=setmetatable({ui=self,items={},Destroyed=false},Scope)
@@ -4581,13 +4582,13 @@ do
   for i=#self.items,1,-1 do call(self.items[i]) end
   table.clear(self.items)
  end
- function DockUI.ComponentContext:Scope()
+ function NExisUI.ComponentContext:Scope()
   local s=self.ui:CreateScope(self.root);self:OnCleanup(function() s:Destroy() end);return s
  end
- function DockUI.ComponentContext:On(name,callback)
+ function NExisUI.ComponentContext:On(name,callback)
   local c=self.ui:On(name,callback);self:OnCleanup(function() c:Disconnect() end);return c
  end
- function DockUI.ComponentContext:Emit(name,...) self.ui:Emit(name,...) end
+ function NExisUI.ComponentContext:Emit(name,...) self.ui:Emit(name,...) end
 
  -- A single lazy heartbeat advances all animations. No per-animation scheduler.
  local function mix(a,b,t) return a+(b-a)*t end
@@ -4627,17 +4628,17 @@ do
  function Animation:Finish()
   if self.state~="running" then return false end
   local ok,err=pcall(self.apply,1)
-  if not ok then warn("[DockUI animation] "..tostring(err));return self:_stop("failed") end
+  if not ok then warn("[NExisUI animation] "..tostring(err));return self:_stop("failed") end
   self:_stop("completed");return true
  end
  function Animation:Pause() if self.state=="running" then self.paused=true end;return self end
  function Animation:Resume() self.paused=false;return self end
- function DockUI:_stopAnimationClockIfIdle()
+ function NExisUI:_stopAnimationClockIfIdle()
   if self.animationClock and not next(self.animations or {}) then
    self:_forgetConnection(self.animationClock);self.animationClock=nil
   end
  end
- function DockUI:_stepAnimations(dt)
+ function NExisUI:_stepAnimations(dt)
   dt=math.max(0,finite(dt,0))
   for _,a in ipairs(stableValues(self.animations)) do
    if a.state=="running" and not a.paused then
@@ -4647,21 +4648,21 @@ do
      if t>=1 then a:Finish()
      else
       local ok,err=pcall(a.apply,a.ease(t))
-      if not ok then warn("[DockUI animation] "..tostring(err));a:_stop("failed") end
+      if not ok then warn("[NExisUI animation] "..tostring(err));a:_stop("failed") end
      end
     end
    end
   end
   self:_stopAnimationClockIfIdle()
  end
- function DockUI:_startAnimation(target,apply,options,owner)
+ function NExisUI:_startAnimation(target,apply,options,owner)
   assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing,"UI unavailable")
   options=options or {}
   self.animations=self.animations or {};self.animationOwners=self.animationOwners or {}
   local previous=target and self.animationOwners[target] or nil
   local a=setmetatable({ui=self,target=target,apply=apply,state="running",elapsed=0,
    duration=bounded(options.Duration,.25,0,120),delay=bounded(options.Delay,0,0,120),
-   ease=EASE[options.Easing] or EASE.OutCubic,onComplete=options.OnComplete,Completed=DockUI.CreateSignal()},Animation)
+   ease=EASE[options.Easing] or EASE.OutCubic,onComplete=options.OnComplete,Completed=NExisUI.CreateSignal()},Animation)
   self.animations[a]=a;if target then self.animationOwners[target]=a end
   if owner then a.ownerConnection=owner.Destroying:Connect(function() a:Cancel() end) end
   if previous then previous:Cancel() end
@@ -4679,19 +4680,19 @@ do
   end
   return transitions
  end
- function DockUI:Animate(target,goals,options)
+ function NExisUI:Animate(target,goals,options)
   assert(target and (target==self.root or target:IsDescendantOf(self.root)),"Animation target outside UI")
   local transitions=plan(function(k) return target[k] end,goals)
   return self:_startAnimation(target,function(t)
    for k,v in pairs(transitions) do target[k]=t==1 and v[2] or interpolate(v[1],v[2],t) end
   end,options,target)
  end
- function DockUI:AnimateValue(from,to,callback,options)
+ function NExisUI:AnimateValue(from,to,callback,options)
   assert(type(callback)=="function","Expected value callback")
   interpolate(from,to,0)
   return self:_startAnimation(nil,function(t) callback(t==1 and to or interpolate(from,to,t),t) end,options)
  end
- function DockUI:AnimateShape(shape,goals,options)
+ function NExisUI:AnimateShape(shape,goals,options)
   assert(shape.draw and shape.draw.ui==self and not shape.destroyed,"Invalid shape")
   local transitions=plan(function(k) return shape.props[k] end,goals)
   return self:_startAnimation(shape,function(t)
@@ -4700,13 +4701,13 @@ do
    shape:Set(values)
   end,options,shape.root)
  end
- function DockUI.ComponentContext:Animate(target,goals,options)
+ function NExisUI.ComponentContext:Animate(target,goals,options)
   assert(target==self.root or target:IsDescendantOf(self.root),"Animation target outside component")
   local a=self.ui:Animate(target,goals,options);self:OnCleanup(function() a:Cancel() end);return a
  end
  function Scope:Animate(target,goals,options) return self:Track(self.ui:Animate(target,goals,options)) end
- local oldMotion=DockUI.SetAnimations
- function DockUI:SetAnimations(value)
+ local oldMotion=NExisUI.SetAnimations
+ function NExisUI:SetAnimations(value)
   oldMotion(self,value)
   if self.motionEnabled==false then
    for _,a in ipairs(stableValues(self.animations)) do a:Finish() end;self:_stopAnimationClockIfIdle()
@@ -4742,14 +4743,14 @@ do
   for _,c in ipairs(self.connections) do c:Disconnect() end;table.clear(self.connections)
   if self.target.Parent then pcall(function() self.target.Active=self.originalActive end) end
  end
- function DockUI:_cancelInteraction(reason)
+ function NExisUI:_cancelInteraction(reason)
   local g=self.interactionGesture;if not g then return end
   self.interactionGesture=nil
   local e=interactionEvent(g.binding,g.last,g.input,g);e.Reason=reason
   if g.dragging then call(g.binding.callbacks.OnDragEnd,e,true) end
   call(g.binding.callbacks.OnCancel,e)
  end
- function DockUI:_installInteractionRouter()
+ function NExisUI:_installInteractionRouter()
   if self.interactionRouter then return end
   self.interactionRouter=true
   self:_connect(UIS.InputChanged,function(input)
@@ -4780,7 +4781,7 @@ do
   end)
   self:_connect(UIS.WindowFocusReleased,function() self:_cancelInteraction("focus-lost") end)
  end
- function DockUI:BindInteraction(target,callbacks,options)
+ function NExisUI:BindInteraction(target,callbacks,options)
   assert(not self.unloaded and not self.frameworkClosing and not self.releaseClosing and target and target:IsA("GuiObject") and (target==self.root or target:IsDescendantOf(self.root)),"Invalid interaction target")
   assert(type(callbacks)=="table","Expected interaction callbacks")
   self.interactions=self.interactions or {}
@@ -4808,13 +4809,13 @@ do
   bind(target.Destroying,function() b:Destroy() end)
   return b
  end
- function DockUI.ComponentContext:Interact(target,callbacks,options)
+ function NExisUI.ComponentContext:Interact(target,callbacks,options)
   assert(target==self.root or target:IsDescendantOf(self.root),"Interaction target outside component")
   local b=self.ui:BindInteraction(target,callbacks,options);self:OnCleanup(function() b:Destroy() end);return b
  end
  function Scope:Interact(target,callbacks,options) return self:Track(self.ui:BindInteraction(target,callbacks,options)) end
- local oldBegin=DockUI._begin
- function DockUI:_begin(input,onMove,onEnd)
+ local oldBegin=NExisUI._begin
+ function NExisUI:_begin(input,onMove,onEnd)
   if self.interactionGesture then return false end
   return oldBegin(self,input,onMove,onEnd)
  end
@@ -4828,7 +4829,7 @@ do
   local ok,x,y=pcall(function() return p.X or p.x or p[1],p.Y or p.y or p[2] end)
   return ok and finite(x,0) or 0,ok and finite(y,0) or 0
  end
- function DockUI.DrawShape:HitTest(position,tolerance)
+ function NExisUI.DrawShape:HitTest(position,tolerance)
   if self.destroyed or not self.root.Visible then return false end
   local p=self.props;local s=p.style or {};local x,y=xy(position)
   local tol=bounded(tolerance,4,0,100)+bounded(s.Thickness,1,0,100)/2
@@ -4859,7 +4860,7 @@ do
   end
   return x>=px and x<=px+w and y>=py and y<=py+h
  end
- function DockUI.DrawList:HitTest(pos,tolerance)
+ function NExisUI.DrawList:HitTest(pos,tolerance)
   if self.destroyed or not self.canvas.Visible then return nil end
   local x,y=xy(pos);local size=self.canvas.AbsoluteSize
   if self.canvas.ClipsDescendants and (x<0 or y<0 or x>size.X or y>size.Y) then return nil end
@@ -4870,7 +4871,7 @@ do
   end
   return best
  end
- function DockUI.DrawList:Interact(callbacks,options)
+ function NExisUI.DrawList:Interact(callbacks,options)
   local binding=self.ui:BindInteraction(self.canvas,callbacks,options)
   binding.draw=self;binding.shapesOnly=not options or options.ShapesOnly~=false
   return binding
@@ -4884,10 +4885,10 @@ do
    return table.unpack(result,1,result.n)
   end
  end
- changed(DockUI,"SetTheme","theme.changed",function(ui) return ui end,function(ui) return ui.theme end)
- changed(DockUI,"SetVisible","window.visibility",function(ui) return ui end,function(ui) return ui.visible end)
- changed(DockUI,"SetLocked","window.locked",function(ui) return ui end,function(ui) return ui.locked end)
- changed(DockUI,"SelectTab","tab.selected",function(ui) return ui end,function(ui) return ui.current end)
+ changed(NExisUI,"SetTheme","theme.changed",function(ui) return ui end,function(ui) return ui.theme end)
+ changed(NExisUI,"SetVisible","window.visibility",function(ui) return ui end,function(ui) return ui.visible end)
+ changed(NExisUI,"SetLocked","window.locked",function(ui) return ui end,function(ui) return ui.locked end)
+ changed(NExisUI,"SelectTab","tab.selected",function(ui) return ui end,function(ui) return ui.current end)
  local function placementKey(p)
   local mode,details=p:GetPlacement()
   return mode..":"..tostring(type(details)=="table" and (details.edge or "") or details)
@@ -4905,24 +4906,24 @@ do
   end
  end
  changed(Panel,"SetCollapsed","panel.collapsed",function(p) return p.ui end,function(p) return p.collapsed end)
- local beforeAppearance=DockUI._applyAppearance
- function DockUI:_applyAppearance()
+ local beforeAppearance=NExisUI._applyAppearance
+ function NExisUI:_applyAppearance()
   beforeAppearance(self);self:Emit("appearance.changed",self:GetAppearance())
  end
- local oldRestore=DockUI.ApplyLayout
- function DockUI:ApplyLayout(data)
+ local oldRestore=NExisUI.ApplyLayout
+ function NExisUI:ApplyLayout(data)
   local ok,err=oldRestore(self,data)
   if ok then self:Emit("layout.restored") end
   return ok,err
  end
- local hide=DockUI.SetVisible
- function DockUI:SetVisible(value)
+ local hide=NExisUI.SetVisible
+ function NExisUI:SetVisible(value)
   local result=hide(self,value)
   if self.interactionGesture and not activeTarget(self.interactionGesture.binding) then self:_cancelInteraction("hidden") end
   return result
  end
- local cleanup=DockUI._cleanup
- function DockUI:_cleanup()
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
   if self.unloaded or self.frameworkClosing then return end
   self.frameworkClosing=true
   self:Emit("ui.unloading")
@@ -4940,7 +4941,7 @@ end
 
 -- v1.9.0: explicitly registered, trusted local extension SDK.
 do
- DockUI.VERSION="1.9.0"
+ NExisUI.VERSION="1.9.0"
  local ExtensionContext={};ExtensionContext.__index=ExtensionContext
  local function extId(v) return validIdentifier(v) end
  local function scopedName(ctx,name,separator,maxLength)
@@ -5063,7 +5064,7 @@ do
   return {Id=spec.Id,Name=shortString(spec.Name,80) or spec.Id,Version=shortString(spec.Version,40) or "0.0.0",
    Description=shortString(spec.Description,500) or "",Requires=requires,Init=spec.Init,Shutdown=spec.Shutdown}
  end
- function DockUI:RegisterExtension(spec)
+ function NExisUI:RegisterExtension(spec)
   if self.unloaded or self.frameworkClosing or self.releaseClosing or self.extensionBusy then return false,"Extension registry unavailable" end
   local descriptor,err=normalizeExtension(spec)
   if not descriptor then return false,err end
@@ -5074,7 +5075,7 @@ do
   self.extensions[descriptor.Id]={spec=descriptor,state="registered"}
   return true,descriptor.Id
  end
- function DockUI:LoadExtension(module,enable)
+ function NExisUI:LoadExtension(module,enable)
   -- Never accept asset IDs, paths, URLs or source strings.
   if type(module)~="table" then
    if typeof(module)~="Instance" or not module:IsA("ModuleScript") then return false,"Expected a trusted local ModuleScript or descriptor" end
@@ -5090,7 +5091,7 @@ do
   end
   return true,id
  end
- function DockUI:GetExtensions()
+ function NExisUI:GetExtensions()
   local result={}
   for id,entry in pairs(self.extensions or {}) do
    local spec=entry.spec;local requires={};for i,v in ipairs(spec.Requires) do requires[i]=v end
@@ -5098,25 +5099,25 @@ do
   end
   table.sort(result,function(a,b) return a.Id<b.Id end);return result
  end
- function DockUI:IsExtensionEnabled(id)
+ function NExisUI:IsExtensionEnabled(id)
   local entry=self.extensions and self.extensions[id]
   return entry~=nil and entry.state=="enabled"
  end
- function DockUI:_disableExtension(id,notify)
+ function NExisUI:_disableExtension(id,notify)
   local entry=self.extensions and self.extensions[id]
   if not entry or entry.state~="enabled" then return end
   entry.state="disabling"
   local ctx=entry.context
   if entry.spec.Shutdown then
    local ok,err=pcall(entry.spec.Shutdown,ctx)
-   if not ok then entry.error=tostring(err);warn("[DockUI extension] "..entry.error) end
+   if not ok then entry.error=tostring(err);warn("[NExisUI extension] "..entry.error) end
   end
   if ctx then ctx.closed=true;ctx.scope:Destroy() end
   entry.context=nil;entry.state="registered"
   local at=table.find(self.extensionOrder,id);if at then table.remove(self.extensionOrder,at) end
   if notify then self:Emit("extension.disabled",id) end
  end
- function DockUI:EnableExtension(id)
+ function NExisUI:EnableExtension(id)
   if self.unloaded or self.frameworkClosing or self.releaseClosing or self.extensionBusy then return false,"Extension registry busy or unloaded" end
   if not self.extensions or not self.extensions[id] then return false,"Unknown extension: "..tostring(id) end
   if self:IsExtensionEnabled(id) then return true end
@@ -5153,7 +5154,7 @@ do
   self.extensionBusy=false
   return ok,not ok and tostring(err) or nil
  end
- function DockUI:DisableExtension(id,cascade)
+ function NExisUI:DisableExtension(id,cascade)
   if self.extensionBusy or self.unloaded or self.frameworkClosing then return false,"Extension registry busy or unloaded" end
   if not self:IsExtensionEnabled(id) then return false,"Extension not enabled" end
   local remove={[id]=true};local changed=true
@@ -5175,7 +5176,7 @@ do
   for i=#ordered,1,-1 do if remove[ordered[i]] then self:_disableExtension(ordered[i],true) end end
   self.extensionBusy=false;return true
  end
- function DockUI:UnregisterExtension(id)
+ function NExisUI:UnregisterExtension(id)
   if self.extensionBusy or self.frameworkClosing or self.unloaded then return false,"Registry unavailable" end
   local entry=self.extensions and self.extensions[id]
   if not entry then return false,"Unknown extension" end
@@ -5183,8 +5184,8 @@ do
   for name,other in pairs(self.extensions) do if name~=id and table.find(other.spec.Requires,id) then return false,"Required by "..name end end
   self.extensions[id]=nil;return true
  end
- local priorNew=DockUI.new
- function DockUI.new(options)
+ local priorNew=NExisUI.new
+ function NExisUI.new(options)
   local ui=priorNew(options)
   for _,spec in ipairs(options and options.extensions or {}) do
    local ok,err=ui:RegisterExtension(spec);if not ok then ui:Unload();error(err,2) end
@@ -5194,8 +5195,8 @@ do
   end
   return ui
  end
- local cleanup=DockUI._cleanup
- function DockUI:_cleanup()
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
   if self.unloaded or self.frameworkClosing then return end
   -- Extensions shut down in reverse topological order before the framework bus/scopes.
   self.extensionBusy=true
@@ -5208,8 +5209,8 @@ end
 
 -- v2.0.0: stable framework surface, diagnostics and coordinated shutdown.
 do
- DockUI.VERSION="2.0.0"
- DockUI.API_VERSION=2
+ NExisUI.VERSION="2.0.0"
+ NExisUI.API_VERSION=2
  local FEATURES={
   docking=true,externalDocking=true,appearance=true,icons=true,customWindows=true,
   nativeComponents=true,componentSDK=true,layoutEngine=true,drawList=true,
@@ -5217,18 +5218,18 @@ do
   manualLayoutExchange=true,layoutHistory=true,windowManager=true,
   serverTransport=false,persistentStorage=false,remoteExtensionLoading=false,
  }
- function DockUI:GetCapabilities() return copyDict(FEATURES) end
- function DockUI:Supports(feature) return FEATURES[feature]==true end
- function DockUI:GetFrameworkInfo()
-  return {Name="DockUI Framework",Version=DockUI.VERSION,APIVersion=DockUI.API_VERSION,
-   LayoutVersion=DockUI.LAYOUT_VERSION,WorkspaceVersion=DockUI.WORKSPACE_VERSION,
+ function NExisUI:GetCapabilities() return copyDict(FEATURES) end
+ function NExisUI:Supports(feature) return FEATURES[feature]==true end
+ function NExisUI:GetFrameworkInfo()
+  return {Name="NExisUI Framework",Version=NExisUI.VERSION,APIVersion=NExisUI.API_VERSION,
+   LayoutVersion=NExisUI.LAYOUT_VERSION,WorkspaceVersion=NExisUI.WORKSPACE_VERSION,
    Runtime="Roblox client / retained native GUI",Capabilities=copyDict(FEATURES)}
  end
  local function count(map) local n=0;for _ in pairs(map or {}) do n=n+1 end;return n end
- local getDiagnostics=DockUI.GetDiagnostics
- function DockUI:GetDiagnostics()
+ local getDiagnostics=NExisUI.GetDiagnostics
+ function NExisUI:GetDiagnostics()
   local d=getDiagnostics(self)
-  d.version=DockUI.VERSION;d.unloaded=self.unloaded==true
+  d.version=NExisUI.VERSION;d.unloaded=self.unloaded==true
   d.components=count(self.componentHandles);d.layouts=count(self.layouts)
   d.drawLists=count(self.drawLists);d.drawCommands=0;d.drawParts=0
   for draw in pairs(self.drawLists or {}) do
@@ -5242,8 +5243,8 @@ do
   d.detachedDocks=#self:GetDetachedDocks()
   return d
  end
- local validate=DockUI.ValidateInvariants
- function DockUI:ValidateInvariants()
+ local validate=NExisUI.ValidateInvariants
+ function NExisUI:ValidateInvariants()
   local ok,issues=validate(self)
   local function issue(reason) table.insert(issues,reason) end
   for target,a in pairs(self.animationOwners or {}) do
@@ -5272,8 +5273,8 @@ do
   return ok and #issues==0,issues
  end
  -- Keep API compatibility while making Unload idempotent and safe from extension callbacks.
- local priorUnload=DockUI.Unload
- function DockUI:Unload()
+ local priorUnload=NExisUI.Unload
+ function NExisUI:Unload()
   if self.unloaded or self.releaseClosing or self.frameworkClosing then return false end
   if self.extensionBusy then self.unloadRequested=true;return false end
   priorUnload(self);return true
@@ -5283,18 +5284,18 @@ do
    ui.unloadRequested=false;ui:Unload()
   end
  end
- local enable=DockUI.EnableExtension
- function DockUI:EnableExtension(id)
+ local enable=NExisUI.EnableExtension
+ function NExisUI:EnableExtension(id)
   local ok,err=enable(self,id);drain(self)
   if self.unloaded then return false,"UI unloaded during extension operation" end
   return ok,err
  end
- local disable=DockUI.DisableExtension
- function DockUI:DisableExtension(id,cascade)
+ local disable=NExisUI.DisableExtension
+ function NExisUI:DisableExtension(id,cascade)
   local ok,err=disable(self,id,cascade);drain(self);return ok,err
  end
- local priorNew=DockUI.new
- function DockUI.new(options)
+ local priorNew=NExisUI.new
+ function NExisUI.new(options)
   options=options or {};assert(type(options)=="table","Expected UI options")
   assert(options.extensions==nil or type(options.extensions)=="table","Expected extension descriptors array")
   assert(options.enabledExtensions==nil or type(options.enabledExtensions)=="table","Expected extension IDs array")
@@ -5303,8 +5304,8 @@ do
   return ui
  end
  -- Preserve references to destroyed native roots for diagnostics, release dynamic registries.
- local cleanup=DockUI._cleanup
- function DockUI:_cleanup()
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
   if self.unloaded or self.releaseClosing or self.frameworkClosing then return end
   self.releaseClosing=true
   cleanup(self)
@@ -5327,7 +5328,7 @@ end
 
 -- v2.1.0: graphical control indicators, anchored popups, and expanded widgets.
 do
- DockUI.VERSION="2.1.1"
+ NExisUI.VERSION="2.1.1"
  -- Render the original asset images directly. No procedural or text fallback.
  local Glyph={};Glyph.__index=Glyph
  function Glyph:Render()
@@ -5361,15 +5362,15 @@ do
   frame.Destroying:Connect(function() if ui.controlGlyphs then ui.controlGlyphs[frame]=nil end end)
   g:Render();return g
  end
- function DockUI:CreateGlyph(parent,name,options)
+ function NExisUI:CreateGlyph(parent,name,options)
   assert(parent==self.root or parent:IsDescendantOf(self.root),"Glyph parent outside UI")
   options=options or {}
   return glyph(self,parent,name,options.position or UDim2.fromScale(.5,.5),options)
  end
  -- Same asset image rendering as v2.0.0, without text fallback for icon-only controls.
  -- Required functional icons remain image-based even with decorative icons disabled.
- local oldIconRender=DockUI._renderIconBinding
- function DockUI:_renderIconBinding(button,entry)
+ local oldIconRender=NExisUI._renderIconBinding
+ function NExisUI:_renderIconBinding(button,entry)
   if not entry.only then return oldIconRender(self,button,entry) end
   if entry.overlay then discard(self,entry.overlay);entry.overlay=nil end
   entry.label=nil;entry.glyph=nil
@@ -5377,15 +5378,15 @@ do
   local d=self:ResolveIcon(entry.name,entry.pack)
   if not d then return end
   local n=entry.size or self.iconSize or 16
-  local layer=make("Frame",{Name="DockUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
+  local layer=make("Frame",{Name="NExisUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
   entry.overlay=layer
   entry.glyph=make("ImageLabel",{Name="Glyph",BackgroundTransparency=1,Active=false,Size=offset(n,n),
    AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Image=d.Image,
    ImageRectSize=d.ImageRectSize,ImageRectOffset=d.ImageRectOffset,ScaleType=Enum.ScaleType.Fit,
    ImageColor3=button.TextColor3,ZIndex=layer.ZIndex},layer)
  end
- local oldRefreshIcons=DockUI._refreshIcons
- function DockUI:_refreshIcons()
+ local oldRefreshIcons=NExisUI._refreshIcons
+ function NExisUI:_refreshIcons()
   oldRefreshIcons(self)
   local snapshot={};for _,g in pairs(self.controlGlyphs or {}) do table.insert(snapshot,g) end
   for _,g in ipairs(snapshot) do if g.frame.Parent then g:Render() end end
@@ -5531,14 +5532,14 @@ do
   end
   self.contentHeight=math.max(28,y);self.scroll.CanvasPosition=Vector2.new(0,0);self:_position();self:_highlight()
  end
- function DockUI:ClosePopup(reason)
+ function NExisUI:ClosePopup(reason)
   if self.controlPopup then self.controlPopup:Close(reason) end
  end
- function DockUI:OpenPopup(anchor,entries,options)
+ function NExisUI:OpenPopup(anchor,entries,options)
   assert(not self.unloaded and not self.releaseClosing and anchor and (anchor==self.root or anchor:IsDescendantOf(self.root)),"Invalid popup anchor")
   self:ClosePopup("replaced")
   options=options or {}
-  local frame=self:_frame(self.root,{Name="DockUIControlPopup",Active=true,ClipsDescendants=true,ZIndex=180},"panel")
+  local frame=self:_frame(self.root,{Name="NExisUIControlPopup",Active=true,ClipsDescendants=true,ZIndex=180},"panel")
   self:_stroke(frame)
   local scroll=self:_scroll(frame,{Position=offset(4,4),Size=UDim2.new(1,-8,1,-8),BackgroundTransparency=1,ScrollingDirection=Enum.ScrollingDirection.Y})
   local p=setmetatable({ui=self,anchor=anchor,frame=frame,scroll=scroll,options=options,rows={},stack={},connections={},index=0},Popup)
@@ -5562,8 +5563,8 @@ do
   end
   p:SetEntries(entries);return p
  end
- local nav=DockUI._navKey
- function DockUI:_navKey(input,processed)
+ local nav=NExisUI._navKey
+ function NExisUI:_navKey(input,processed)
   local p=self.controlPopup
   if p and not self.modal and not self.commandDialog then
    local k=input.KeyCode
@@ -5576,23 +5577,23 @@ do
   end
   return nav(self,input,processed)
  end
- local oldVisible=DockUI.SetVisible
- function DockUI:SetVisible(value)
+ local oldVisible=NExisUI.SetVisible
+ function NExisUI:SetVisible(value)
   if not value then self:ClosePopup("hidden") end
   return oldVisible(self,value)
  end
- local oldSelectTab=DockUI.SelectTab
- function DockUI:SelectTab(tab)
+ local oldSelectTab=NExisUI.SelectTab
+ function NExisUI:SelectTab(tab)
   local target=type(tab)=="string" and self:GetTab(tab) or tab
   if target~=self.current then self:ClosePopup("tab-changed") end
   return oldSelectTab(self,tab)
  end
- local oldModal=DockUI.Modal
- function DockUI:Modal(...) self:ClosePopup("modal");return oldModal(self,...) end
- local oldPalette=DockUI.OpenCommandPalette
- function DockUI:OpenCommandPalette(...) self:ClosePopup("command-palette");return oldPalette(self,...) end
- local cleanup=DockUI._cleanup
- function DockUI:_cleanup()
+ local oldModal=NExisUI.Modal
+ function NExisUI:Modal(...) self:ClosePopup("modal");return oldModal(self,...) end
+ local oldPalette=NExisUI.OpenCommandPalette
+ function NExisUI:OpenCommandPalette(...) self:ClosePopup("command-palette");return oldPalette(self,...) end
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
   self:ClosePopup("unload")
   local result=cleanup(self)
   if self.controlGlyphs then table.clear(self.controlGlyphs) end
@@ -5811,12 +5812,12 @@ do
   function c:GetSelected() return self.selected end
   return c
  end
- function DockUI:OpenContextMenu(target,actions,position,options)
+ function NExisUI:OpenContextMenu(target,actions,position,options)
   options=options or {};local cfg={Width=options.Width or 230,MaxHeight=options.MaxHeight,OnClose=options.OnClose}
   if position then cfg.Position=position-self.root.AbsolutePosition end
   return self:OpenPopup(target,actions,cfg)
  end
- function DockUI:ContextMenu(target,actions,options)
+ function NExisUI:ContextMenu(target,actions,options)
   local ui=self;self.contextMenus=self.contextMenus or {}
   local prior=self.contextMenus[target];if prior and prior.Destroy then prior:Destroy() end
   local h={};local connections={}
@@ -5842,17 +5843,17 @@ do
   end)
   return b
  end
- local oldCapabilities=DockUI.GetCapabilities
- function DockUI:GetCapabilities()
+ local oldCapabilities=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities()
   local f=oldCapabilities(self);f.GraphicalControls=true;f.ControlPopups=true;f.Checkbox=true;f.RadioGroup=true;f.SegmentedControl=true;return f
  end
- local oldSupports=DockUI.Supports
- function DockUI:Supports(feature) return self:GetCapabilities()[feature]==true or oldSupports(self,feature) end
+ local oldSupports=NExisUI.Supports
+ function NExisUI:Supports(feature) return self:GetCapabilities()[feature]==true or oldSupports(self,feature) end
 end
 
 -- v2.2.0: native window actions and overflow-aware tab navigation.
 do
- DockUI.VERSION="2.2.0"
+ NExisUI.VERSION="2.2.0"
  local textService
  pcall(function() textService=game:GetService("TextService") end)
  local function textWidth(button,text)
@@ -5866,57 +5867,57 @@ do
   local icon=ui.iconsEnabled~=false and tab.icon and ui:ResolveIcon(tab.icon)
   return math.max(65,textWidth(tab.button,tab.name)+(icon and ((ui.iconSize or 16)+26) or 20))
  end
- function DockUI:_syncWindowControls()
+ function NExisUI:_syncWindowControls()
   if not self.maximizeButton or self.unloaded then return end
   self.maximizeButton.Text=self.maximized and "Restore" or "Maximize"
   self:BindIcon(self.maximizeButton,self.maximized and "minimize-2" or "maximize-2",{only=true})
   self.resizeGrip.Visible=not self.maximized
   self.resizeGrip.Selectable=not self.maximized
  end
- function DockUI:IsMaximized() return self.maximized~=nil end
- function DockUI:Minimize()
+ function NExisUI:IsMaximized() return self.maximized~=nil end
+ function NExisUI:Minimize()
   if self.unloaded then return false end
   self:SetVisible(false);return true
  end
- function DockUI:Maximize()
+ function NExisUI:Maximize()
   if self.unloaded then return false end
   if not self.visible then self:SetVisible(true) end
   if not self.maximized then return self:ToggleMaximized() end
   return true
  end
- function DockUI:RestoreWindow()
+ function NExisUI:RestoreWindow()
   if self.unloaded then return false end
   if self.maximized then self:ToggleMaximized() end
   if not self.visible then self:SetVisible(true) end
   return true
  end
- function DockUI:Close()
+ function NExisUI:Close()
   if self.unloaded then return false end
   local manager,id=self.manager,self.windowId
   local ok=self:Unload()
   if ok and manager then manager:_removed(id,self) end
   return ok
  end
- local priorFit=DockUI._fit
- function DockUI:_fit(...)
+ local priorFit=NExisUI._fit
+ function NExisUI:_fit(...)
   local result=priorFit(self,...)
   self:_syncWindowControls()
   return result
  end
- local priorToggle=DockUI.ToggleMaximized
- function DockUI:ToggleMaximized(...)
+ local priorToggle=NExisUI.ToggleMaximized
+ function NExisUI:ToggleMaximized(...)
   if self.unloaded then return false end
   self:_cancelGesture()
   self:ClosePopup("window-resized")
   local result=priorToggle(self,...)
   self:_syncWindowControls();return result
  end
- local priorPosition=DockUI.SetWindowPosition
- function DockUI:SetWindowPosition(...)
+ local priorPosition=NExisUI.SetWindowPosition
+ function NExisUI:SetWindowPosition(...)
   local result=priorPosition(self,...);self:_syncWindowControls();return result
  end
- local priorApply=DockUI.ApplyLayout
- function DockUI:ApplyLayout(...)
+ local priorApply=NExisUI.ApplyLayout
+ function NExisUI:ApplyLayout(...)
   local ok,err=priorApply(self,...);self:_syncWindowControls();return ok,err
  end
  -- A bounded tab bar never displays a partially visible tab. Overflow is listed
@@ -5967,15 +5968,15 @@ do
   ui:_paint(overflow,"BackgroundColor3",hiddenActive and "accent" or "field")
   ui:_paint(overflow,"TextColor3",hiddenActive and "ink" or "text")
  end
- local priorCanvas=DockUI._updateNavCanvas
- function DockUI:_updateNavCanvas(scroll,strip)
+ local priorCanvas=NExisUI._updateNavCanvas
+ function NExisUI:_updateNavCanvas(scroll,strip)
   if self.navigationOverflow and self.appearance and self.appearance.navigation=="Top" then
    scroll.CanvasSize=offset(0,0);return
   end
   return priorCanvas(self,scroll,strip)
  end
- local priorChrome=DockUI._applyChrome
- function DockUI:_applyChrome()
+ local priorChrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome()
   if self.unloaded or self.applyingWindowChrome then return end
   self.applyingWindowChrome=true
   priorChrome(self)
@@ -6000,14 +6001,14 @@ do
   end
   self.applyingWindowChrome=false
  end
- local priorSelect=DockUI.SelectTab
- function DockUI:SelectTab(tab)
+ local priorSelect=NExisUI.SelectTab
+ function NExisUI:SelectTab(tab)
   local ok=priorSelect(self,tab)
   if ok and self.navigationOverflow then self:_applyChrome() end
   return ok
  end
- local priorFont=DockUI.SetFontScale
- function DockUI:SetFontScale(scale)
+ local priorFont=NExisUI.SetFontScale
+ function NExisUI:SetFontScale(scale)
   local result=priorFont(self,scale)
   if self.navigationOverflow then self:_applyChrome() end
   return result
@@ -6029,21 +6030,387 @@ do
   end)
   return b
  end
- local priorNew=DockUI.new
- function DockUI.new(options)
+ local priorNew=NExisUI.new
+ function NExisUI.new(options)
   local ui=priorNew(options)
   if ui.unloaded then return ui end
   local bar=ui.titleBar.Parent
-  ui.maximizeButton=ui:_button(bar,"Maximize",{Name="DockUIMaximize",Size=offset(32,30)})
-  ui.closeButton=ui:_button(bar,"Close",{Name="DockUIClose",Size=offset(32,30)})
+  ui.maximizeButton=ui:_button(bar,"Maximize",{Name="NExisUIMaximize",Size=offset(32,30)})
+  ui.closeButton=ui:_button(bar,"Close",{Name="NExisUIClose",Size=offset(32,30)})
   ui:BindIcon(ui.closeButton,"x",{only=true})
   ui.maximizeButton.Activated:Connect(function() ui:ToggleMaximized() end)
   ui.closeButton.Activated:Connect(function() ui:Close() end)
-  ui.navigationOverflow=overflowButton(ui,"DockUINavOverflow",false)
-  ui.pinnedOverflow=overflowButton(ui,"DockUIPinnedOverflow",true)
+  ui.navigationOverflow=overflowButton(ui,"NExisUINavOverflow",false)
+  ui.pinnedOverflow=overflowButton(ui,"NExisUIPinnedOverflow",true)
   ui:_syncWindowControls()
   ui:_applyChrome()
   return ui
  end
 end
-return DockUI
+
+-- v2.3.0: NExisUI branding, adaptive text tooltips and the user's startup presenter.
+do
+ NExisUI.VERSION="2.3.0"
+ local textService
+ pcall(function() textService=game:GetService("TextService") end)
+ local function textKind(obj)
+  return obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")
+ end
+ local function measure(obj,text,width)
+  local fs=obj.TextSize or 14
+  if textService then
+   local ok,result=pcall(function() return textService:GetTextSize(text,fs,obj.Font,Vector2.new(width or 100000,100000)) end)
+   if ok and result then return result.X,result.Y end
+  end
+  local w=math.max(1,#text*fs*.55)
+  local lines=width and math.max(1,math.ceil(w/math.max(1,width))) or 1
+  return width and math.min(w,width) or w,math.ceil(fs*1.25*lines)
+ end
+ local function visibleRect(ui,obj)
+  if not obj.Parent or not obj:IsDescendantOf(ui.root) or ui.gui.Enabled==false then return end
+  local p,s=obj.AbsolutePosition,obj.AbsoluteSize
+  local x,y,x2,y2=p.X,p.Y,p.X+s.X,p.Y+s.Y
+  local at=obj
+  while at and at~=ui.gui do
+   if at:IsA("GuiObject") then
+    if not at.Visible then return end
+    if at~=obj and (at.ClipsDescendants or at:IsA("ScrollingFrame") or at==ui.root) then
+     local ap,as=at.AbsolutePosition,at.AbsoluteSize
+     x=math.max(x,ap.X);y=math.max(y,ap.Y);x2=math.min(x2,ap.X+as.X);y2=math.min(y2,ap.Y+as.Y)
+    end
+   end
+   at=at.Parent
+  end
+  if x2<=x or y2<=y then return end
+  return x,y,x2-x,y2-y
+ end
+ local function textToShow(obj)
+  if obj:IsA("TextBox") then
+   if obj.Text~="" or UIS:GetFocusedTextBox()==obj then return nil end
+   return obj.PlaceholderText
+  end
+  if not textKind(obj) or (obj.TextTransparency or 0)>=1 then return nil end
+  if obj.RichText and obj.ContentText and obj.ContentText~="" then return obj.ContentText end
+  return obj.Text
+ end
+ local function isTruncated(obj,text,visibleWidth,visibleHeight)
+  if not text or text=="" then return false end
+  local pad=obj:FindFirstChildOfClass("UIPadding")
+  local full=obj.AbsoluteSize
+  local w,h=math.min(full.X,visibleWidth),math.min(full.Y,visibleHeight)
+  if pad then
+   w=w-pad.PaddingLeft.Offset-pad.PaddingRight.Offset-(pad.PaddingLeft.Scale+pad.PaddingRight.Scale)*full.X
+   h=h-pad.PaddingTop.Offset-pad.PaddingBottom.Offset-(pad.PaddingTop.Scale+pad.PaddingBottom.Scale)*full.Y
+  end
+  -- TextFits covers native wrapping/scaling; full-string measurement catches text
+  -- whose rendered TextBounds already include the engine's ellipsis.
+  if obj.TextFits==false then return true end
+  if obj.TextScaled then return false end
+  local tw,th=measure(obj,text,obj.TextWrapped and math.max(1,w) or nil)
+  return tw>math.max(0,w)+1 or th>math.max(0,h)+1
+ end
+ local function settings(ui)
+  if not ui.tooltipOptions then ui.tooltipOptions={Enabled=true,Delay=.35,MaxWidth=420} end
+  return ui.tooltipOptions
+ end
+ function NExisUI:GetTooltipOptions() return copyDict(settings(self)) end
+ function NExisUI:SetTooltipOptions(options)
+  if type(options)~="table" then return false end
+  local cfg=settings(self)
+  if options.Enabled~=nil then cfg.Enabled=options.Enabled~=false end
+  if options.Delay~=nil then cfg.Delay=bounded(options.Delay,.35,0,3) end
+  if options.MaxWidth~=nil then cfg.MaxWidth=bounded(options.MaxWidth,420,100,800) end
+  self:HideTooltip();return true
+ end
+ function NExisUI:SetTextTooltips(enabled) self:SetTooltipOptions({Enabled=enabled==true});return self end
+ function NExisUI:HideTooltip()
+  if self.tooltipFrame and self.tooltipFrame.Parent then discard(self,self.tooltipFrame) end
+  self.tooltipFrame=nil;self.tooltipTarget=nil;self.tooltipText=nil;self.tooltipViewport=nil
+  self.tooltipCandidate=nil;self.tooltipAge=0
+ end
+ local function removeWatch(ui,obj)
+  local rec=ui.tooltipRecords and ui.tooltipRecords[obj]
+  if not rec then return end
+  ui.tooltipRecords[obj]=nil
+  if ui.tooltipHovered then ui.tooltipHovered[obj]=nil end
+  for _,c in ipairs(rec.connections) do c:Disconnect() end
+  if ui.tooltipTarget==obj or ui.tooltipCandidate==obj then ui:HideTooltip() end
+ end
+ function NExisUI:_watchTooltip(obj,explicit)
+  if self.unloaded or self.releaseClosing or self.tooltipBuilding or not obj or not obj:IsA("GuiObject") then return end
+  if not explicit and not textKind(obj) then return end
+  self.tooltipRecords=self.tooltipRecords or {};self.tooltipHovered=self.tooltipHovered or {}
+  local rec=self.tooltipRecords[obj]
+  if rec then return rec end
+  rec={connections={}}
+  self.tooltipRecords[obj]=rec
+  local function bind(signal,fn) table.insert(rec.connections,signal:Connect(fn)) end
+  local function enter()
+   self.tooltipSerial=(self.tooltipSerial or 0)+1;rec.order=self.tooltipSerial
+   self.tooltipHovered[obj]=rec
+  end
+  local function leave()
+   self.tooltipHovered[obj]=nil
+   if self.tooltipCandidate==obj or self.tooltipTarget==obj then self:HideTooltip() end
+  end
+  bind(obj.MouseEnter,enter);bind(obj.MouseLeave,leave)
+  bind(obj.Destroying,function() removeWatch(self,obj) end)
+  if obj.AncestryChanged then
+   bind(obj.AncestryChanged,function() if self.root and not obj:IsDescendantOf(self.root) then removeWatch(self,obj) end end)
+  end
+  return rec
+ end
+ -- Retain the existing public Tooltip API for explicit tooltips on any control.
+ function NExisUI:Tooltip(target,text)
+  assert(target and target:IsDescendantOf(self.root),"Tooltip target outside NExisUI")
+  local rec=self:_watchTooltip(target,true)
+  if rec then rec.explicit=text end
+  return function()
+   if self.tooltipHovered then self.tooltipHovered[target]=nil end
+   if self.tooltipTarget==target or self.tooltipCandidate==target then self:HideTooltip() end
+  end
+ end
+ function NExisUI:SetTextTooltip(target,enabled)
+  assert(target and target:IsDescendantOf(self.root),"Tooltip target outside NExisUI")
+  local rec=self:_watchTooltip(target,true)
+  if rec then rec.disabled=enabled==false end
+  if not enabled and self.tooltipTarget==target then self:HideTooltip() end
+  return self
+ end
+ local function depth(obj)
+  local n=0;while obj do n=n+1;obj=obj.Parent end;return n
+ end
+ function NExisUI:_findTooltip()
+  local best,bestText,bestDepth,bestOrder,bestExplicit
+  local cfg=settings(self)
+  for obj,rec in pairs(self.tooltipHovered or {}) do
+   local _,_,w,h=visibleRect(self,obj)
+   local allowed=w~=nil and not rec.disabled
+   if self.modal and not obj:IsDescendantOf(self.modal) then allowed=false end
+   if self.commandDialog and self.commandDialog.frame and not obj:IsDescendantOf(self.commandDialog.frame) then allowed=false end
+   if self.controlPopup and not obj:IsDescendantOf(self.controlPopup.frame) and obj~=self.controlPopup.anchor then allowed=false end
+   if allowed then
+    local value
+    local explicit=rec.explicit~=nil
+    if explicit then
+     if type(rec.explicit)=="function" then local ok,result=pcall(rec.explicit);if ok then value=result end else value=rec.explicit end
+     if value~=nil then value=tostring(value) end
+    elseif cfg.Enabled then
+     local text=textToShow(obj)
+     if text and isTruncated(obj,text,w,h) then value=text end
+    end
+    if value and value~="" then
+     local d=depth(obj);local order=rec.order or 0
+     if not best or (explicit and not bestExplicit) or (explicit==bestExplicit and (d>bestDepth or (d==bestDepth and order>bestOrder))) then
+      best,bestText,bestDepth,bestOrder,bestExplicit=obj,value,d,order,explicit
+     end
+    end
+   end
+  end
+  return best,bestText
+ end
+ local function positionTip(ui)
+  local target,frame=ui.tooltipTarget,ui.tooltipFrame
+  if not target or not frame or not frame.Parent then return end
+  local x,y,w,h=visibleRect(ui,target)
+  if not x then ui:HideTooltip();return end
+  local v=ui.root.AbsoluteSize;local origin=ui.root.AbsolutePosition
+  local tw,th=frame.Size.X.Offset,frame.Size.Y.Offset
+  x=x-origin.X;y=y-origin.Y
+  local top=y+h+6
+  if top+th>v.Y-4 then top=y-th-6 end
+  frame.Position=offset(math.clamp(x,4,math.max(4,v.X-tw-4)),math.clamp(top,4,math.max(4,v.Y-th-4)))
+ end
+ function NExisUI:_showTextTooltip(obj,text)
+  self:HideTooltip()
+  local cfg=settings(self);local v=self.root.AbsoluteSize
+  if v.X<24 or v.Y<24 then return end
+  self.tooltipBuilding=true
+  local frame=self:_frame(self.root,{Name="NExisUITextTooltip",Size=offset(100,30),ZIndex=250,Active=false,ClipsDescendants=true},"toolbar")
+  self:_stroke(frame)
+  local label=self:_text(frame,text,{Name="TooltipText",Position=offset(9,7),Size=UDim2.new(1,-18,1,-14),
+   TextWrapped=true,TextTruncate=Enum.TextTruncate.None,TextYAlignment=Enum.TextYAlignment.Top,Active=false},"text")
+  self.tooltipBuilding=false
+  local naturalW=measure(label,text)
+  local width=math.min(math.max(1,v.X-8),cfg.MaxWidth,math.max(48,naturalW+18))
+  local _,height=measure(label,text,math.max(1,width-18))
+  frame.Size=offset(width,math.min(math.max(1,v.Y-8),math.max(28,height+14)))
+  self.tooltipFrame=frame;self.tooltipTarget=obj;self.tooltipText=text;self.tooltipViewport=Vector2.new(v.X,v.Y)
+  self.tooltipCandidate=obj;self.tooltipAge=cfg.Delay
+  positionTip(self)
+ end
+ function NExisUI:_stepTextTooltips(dt)
+  if self.unloaded or self.releaseClosing then return end
+  -- No full GUI traversal; only the small set of currently hovered targets.
+  local obj,text=self:_findTooltip()
+  if not obj then if self.tooltipCandidate or self.tooltipFrame then self:HideTooltip() end;return end
+  if self.tooltipTarget==obj and self.tooltipFrame and self.tooltipFrame.Parent then
+   local v=self.root.AbsoluteSize;local prior=self.tooltipViewport
+   if self.tooltipText~=text or not prior or prior.X~=v.X or prior.Y~=v.Y then self:_showTextTooltip(obj,text) else positionTip(self) end
+   return
+  end
+  if self.tooltipFrame then self:HideTooltip() end
+  if self.tooltipCandidate~=obj then self.tooltipCandidate=obj;self.tooltipAge=0 end
+  self.tooltipAge=(self.tooltipAge or 0)+math.max(0,dt or 0)
+  if self.tooltipAge>=settings(self).Delay then self:_showTextTooltip(obj,text) end
+ end
+ local oldPaint=NExisUI._paint
+ function NExisUI:_paint(obj,property,token)
+  oldPaint(self,obj,property,token)
+  if (property=="TextColor3" or property=="PlaceholderColor3") and textKind(obj) and self.root then self:_watchTooltip(obj) end
+ end
+ local oldNative=NExisUI.CreateNative
+ function NExisUI:CreateNative(...)
+  local obj=oldNative(self,...);if textKind(obj) then self:_watchTooltip(obj) end;return obj
+ end
+ local oldIcon=NExisUI._renderIconBinding
+ function NExisUI:_renderIconBinding(button,entry)
+  oldIcon(self,button,entry)
+  if entry.label then self:_watchTooltip(entry.label) end
+ end
+ local oldOpen=NExisUI.OpenPopup
+ function NExisUI:OpenPopup(...) self:HideTooltip();return oldOpen(self,...) end
+ local oldVisible=NExisUI.SetVisible
+ function NExisUI:SetVisible(value)
+  if not value then self:HideTooltip();if self.tooltipHovered then table.clear(self.tooltipHovered) end end
+  return oldVisible(self,value)
+ end
+ local oldTab=NExisUI.SelectTab
+ function NExisUI:SelectTab(tab)
+  if (type(tab)=="string" and self:GetTab(tab) or tab)~=self.current then self:HideTooltip();if self.tooltipHovered then table.clear(self.tooltipHovered) end end
+  return oldTab(self,tab)
+ end
+ local oldCleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  self:HideTooltip()
+  local records={};for obj in pairs(self.tooltipRecords or {}) do table.insert(records,obj) end
+  for _,obj in ipairs(records) do removeWatch(self,obj) end
+  return oldCleanup(self)
+ end
+ local oldAppearance=Panel.AppearanceControls
+ function Panel:AppearanceControls(options)
+  local result=oldAppearance(self,options)
+  result.textTooltips=self:Toggle("Automatic text tooltips",settings(self.ui).Enabled,function(v) self.ui:SetTextTooltips(v) end)
+  return result
+ end
+
+ -- The exact supplied 340x100, 3x10, 20 FPS sprite animation.
+ -- Once per module/client session: a second window waits for the first presenter.
+ local presenterState="idle"
+ local presenterImage="rbxassetid://139042195589231"
+ function NExisUI.PlayIntro(options)
+  options=options or {}
+  if options.enabled==false then return false,"disabled" end
+  if presenterState=="done" then return false,"already played" end
+  if presenterState=="running" then
+   while presenterState=="running" do task.wait() end
+   return false,"already played"
+  end
+  presenterState="running"
+  local gui,connection
+  local tweens={}
+  local ok,err=pcall(function()
+   local player=Players.LocalPlayer
+   if not player then error("Local player unavailable") end
+   local playerGui=options.parent or player:WaitForChild("PlayerGui")
+   local tweenService=game:GetService("TweenService")
+   local contentProvider=game:GetService("ContentProvider")
+   local image=presenterImage
+   local ready,success=false,false
+   task.spawn(function()
+    local assetSuccess=true
+    local loaded=pcall(function()
+     contentProvider:PreloadAsync({image},function(_,status) if status~=Enum.AssetFetchStatus.Success then assetSuccess=false end end)
+    end)
+    success=loaded and assetSuccess;ready=true
+   end)
+   local deadline=os.clock()+3
+   while not ready and os.clock()<deadline do task.wait(.05) end
+   if not ready or not success then error("Presenter asset unavailable") end
+   local old=playerGui:FindFirstChild("NExisUI_Presenter")
+   if old then old:Destroy() end
+   gui=make("ScreenGui",{Name="NExisUI_Presenter",IgnoreGuiInset=true,ResetOnSpawn=false,DisplayOrder=1000},playerGui)
+   local camera=workspace and workspace.CurrentCamera
+   local viewport=camera and camera.ViewportSize
+   local scale=viewport and math.min(1,viewport.X*.9/340) or 1
+   local container=make("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.3),
+    Size=offset(340*scale,100*scale),BackgroundTransparency=1},gui)
+   local function tween(obj,duration,direction,props,delay)
+    local t=tweenService:Create(obj,TweenInfo.new(duration,Enum.EasingStyle.Exponential,direction,0,false,delay or 0),props)
+    table.insert(tweens,t);t:Play()
+   end
+   local slices={};local acc=0
+   for i=1,6 do
+    local height=16+(i<=4 and 1 or 0)
+    local sy=acc/100;local side=i%2==0 and 90 or -90
+    local img=make("ImageLabel",{BackgroundTransparency=1,Image=image,ImageRectSize=Vector2.new(340,height),
+     ImageRectOffset=Vector2.new(0,acc),Size=UDim2.fromScale(1,height/100),Position=UDim2.new(0,side,sy,0),ImageTransparency=1},container)
+    slices[i]={img=img,side=side,y=sy,offsetY=acc};acc=acc+height
+    tween(img,.5,Enum.EasingDirection.Out,{Position=UDim2.fromScale(0,sy),ImageTransparency=0},i*.02)
+   end
+   local start=os.clock();local last=-1
+   connection=RunService.RenderStepped:Connect(function()
+    if not gui or not gui.Parent then return end
+    local frame=math.floor((os.clock()-start)*20)%30
+    if frame==last then return end;last=frame
+    local x=(frame%3)*340;local y=math.floor(frame/3)*100
+    for _,slice in ipairs(slices) do slice.img.ImageRectOffset=Vector2.new(x,y+slice.offsetY) end
+   end)
+   task.wait(.5+6*.02+1.2)
+   if gui.Parent then
+    for _,slice in ipairs(slices) do
+     tween(slice.img,.3,Enum.EasingDirection.In,{Position=UDim2.new(0,-slice.side,slice.y,0),ImageTransparency=1})
+    end
+    task.wait(.35)
+   end
+  end)
+  if connection then connection:Disconnect() end
+  for _,t in ipairs(tweens) do pcall(function() t:Cancel() end) end
+  if gui and gui.Parent then gui:Destroy() end
+  presenterState="done"
+  if not ok then return false,tostring(err) end
+  return true
+ end
+ local oldNew=NExisUI.new
+ function NExisUI.new(options)
+  options=options or {}
+  if options.intro~=false then NExisUI.PlayIntro({parent=options.parent}) end
+  local ui=oldNew(options)
+  if ui.unloaded then return ui end
+  if type(options.tooltips)=="table" then ui:SetTooltipOptions(options.tooltips)
+  elseif options.tooltips==false then ui:SetTextTooltips(false) end
+  for _,obj in ipairs(ui.root:GetDescendants()) do if textKind(obj) then ui:_watchTooltip(obj) end end
+  if ui.root.DescendantAdded then
+   ui:_connect(ui.root.DescendantAdded,function(obj)
+    if textKind(obj) and not ui.tooltipBuilding and (not ui.tooltipFrame or not obj:IsDescendantOf(ui.tooltipFrame)) then ui:_watchTooltip(obj) end
+   end)
+  end
+  local elapsed=0
+  ui:_connect(RunService.Heartbeat,function(dt)
+   elapsed=elapsed+dt;if elapsed<.05 then return end
+   ui:_stepTextTooltips(elapsed);elapsed=0
+  end)
+  return ui
+ end
+ local oldManager=NExisUI.newManager
+ function NExisUI.newManager(options)
+  local manager=oldManager(options)
+  manager.introDefault=not (options and options.intro==false)
+  manager.tooltipDefaults=options and options.tooltips
+  return manager
+ end
+ local oldCreate=Manager.CreateWindow
+ function Manager:CreateWindow(id,options,builder)
+  local opts=copyDict(options)
+  if opts.intro==nil then opts.intro=self.introDefault end
+  if opts.tooltips==nil then opts.tooltips=self.tooltipDefaults end
+  return oldCreate(self,id,opts,builder)
+ end
+ local oldCapabilities=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities()
+  local caps=oldCapabilities(self);caps.AutomaticTextTooltips=true;caps.IntroPresenter=true;return caps
+ end
+ local oldInfo=NExisUI.GetFrameworkInfo
+ function NExisUI:GetFrameworkInfo() local info=oldInfo(self);info.Capabilities=self:GetCapabilities();return info end
+end
+return NExisUI
