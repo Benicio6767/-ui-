@@ -1,8 +1,60 @@
--- NExisUI v3.9.1 | Original client-side Roblox Studio UI
+-- NExisUI v3.12.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+
+-- Optional environment facilities. Probe function references, never write test files or use the network.
+local Runtime = {}
+local function probe(fn)
+ local ok,value=pcall(fn)
+ return ok and type(value)=="function" and value or nil
+end
+local runtimeFunctions={
+ write=probe(function() return writefile end),
+ read=probe(function() return readfile end),
+ exists=probe(function() return isfile end),
+ mkdir=probe(function() return makefolder end),
+ list=probe(function() return listfiles end),
+ isfolder=probe(function() return isfolder end),
+ clipboard=probe(function() return setclipboard end),
+ global=probe(function() return getgenv end),
+ mount=probe(function() return gethui end),
+ protect=probe(function() return protect_gui end) or probe(function() return syn and syn.protect_gui end),
+}
+local function safeCall(fn,...)
+ if not fn then return false,"Unavailable" end
+ return pcall(fn,...)
+end
+local globalRegistry
+do
+ local ok,result=safeCall(runtimeFunctions.global)
+ if ok and type(result)=="table" then globalRegistry=result end
+end
+function Runtime.Capabilities()
+ return {
+  FileRead=runtimeFunctions.read~=nil,FileWrite=runtimeFunctions.write~=nil,
+  FileExists=runtimeFunctions.exists~=nil,MakeFolder=runtimeFunctions.mkdir~=nil,
+  ListFiles=runtimeFunctions.list~=nil,
+  FileStorage=runtimeFunctions.read~=nil and runtimeFunctions.write~=nil and runtimeFunctions.exists~=nil and runtimeFunctions.mkdir~=nil and runtimeFunctions.list~=nil,
+  Clipboard=runtimeFunctions.clipboard~=nil,GlobalRegistry=globalRegistry~=nil,
+  AlternateGuiContainer=runtimeFunctions.mount~=nil,GuiProtection=runtimeFunctions.protect~=nil,
+  Network=false,
+ }
+end
+function Runtime.Parent(options,player)
+ if options.parent~=nil then return options.parent end
+ if options.isolatedGui~=false then
+  local ok,parent=safeCall(runtimeFunctions.mount)
+  if ok and typeof(parent)=="Instance" then return parent end
+ end
+ return player:WaitForChild("PlayerGui")
+end
+function Runtime.Protect(gui,options)
+ if options.protectGui==false then return false,"Disabled" end
+ local ok,err=safeCall(runtimeFunctions.protect,gui)
+ return ok and err~=false,err
+end
 
 local NExisUI, Tab, Panel = {}, {}, {}
 NExisUI.__index, Tab.__index, Panel.__index = NExisUI, Tab, Panel
@@ -67,8 +119,14 @@ local function uxTextWidth(obj,text)
  if utf8 and utf8.len then n=utf8.len(tostring(text)) or n end
  return math.ceil(n*fs*.6)
 end
-local function uxInset(radius,border)
- return radius>0 and math.ceil(radius*.30)+math.ceil(border or 0) or 0
+-- Rectangular surfaces only need clearance for their stroke, not a curved arc.
+-- Keep the historical argument positions for internal compatibility.
+local function uxInset(_,border)
+ return math.ceil(math.max(0,border or 0))
+end
+local function uxSafeInset(_,border,w,h)
+ local dimension=math.max(0,math.min(w,h))
+ return math.min(uxInset(0,border),math.floor(dimension/2))
 end
 local function call(callback, ...)
 	if type(callback) ~= "function" then return end
@@ -186,7 +244,7 @@ function NExisUI.new(options)
 	options = options or {}
 	local player = Players.LocalPlayer
 	assert(player,"NExisUI.new must be called on the client")
-	local parent = options.parent or player:WaitForChild("PlayerGui")
+	local parent = Runtime.Parent(options,player)
 	local name = options.name or "NExisUI"
 	local existing = parent:FindFirstChild(name)
 	if existing then
@@ -202,8 +260,11 @@ function NExisUI.new(options)
 	},NExisUI)
 	self:SetTheme(P[options.theme] and options.theme or "Graphite")
 	self.gui = make("ScreenGui",{Name=name,ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=20,
-		ZIndexBehavior=Enum.ZIndexBehavior.Sibling},parent)
+		ZIndexBehavior=Enum.ZIndexBehavior.Sibling},nil)
 	self.gui:SetAttribute("NExisUIOwned",true)
+	local mounted=pcall(function() self.gui.Parent=parent end)
+	if not mounted then self.gui.Parent=player:WaitForChild("PlayerGui") end
+	self.guiProtected=Runtime.Protect(self.gui,options)
 	self.root = self:_frame(self.gui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
 	self.main = self:_frame(self.root,{Active=true,ClipsDescendants=true},"background")
 	self:_stroke(self.main)
@@ -423,9 +484,10 @@ function Tab:_clampFloat(panel)
 	local w=math.clamp(panel.floatW,math.min(210,v.X),v.X)
 	local h=math.clamp(panel.floatH,math.min(110,v.Y),v.Y)
 	panel.x=math.clamp(panel.x,0,math.max(0,v.X-w))
-	panel.y=math.clamp(panel.y,0,math.max(0,v.Y-(panel.collapsed and HEADER or h)))
+	local actualH=panel.collapsed and math.min(HEADER,v.Y) or h
+	panel.y=math.clamp(panel.y,0,math.max(0,v.Y-actualH))
 	panel.frame.Position=offset(panel.x,panel.y)
-	panel.frame.Size=offset(w,panel.collapsed and HEADER or h)
+	panel.frame.Size=offset(w,actualH)
 end
 function Tab:_nextOrder(side)
 	local n=0
@@ -563,7 +625,7 @@ end
 -- Widgets --------------------------------------------------------------------
 function Panel:_row(h)
 	self.items=self.items+1
-	return self.ui:_frame(self.body,{Size=size(-5,h),LayoutOrder=self.items,BackgroundTransparency=1})
+	return self.ui:_frame(self.body,{Size=size(-5,h),LayoutOrder=self.items,BackgroundTransparency=1,ClipsDescendants=true})
 end
 function Panel:Label(text)
 	local row=self:_row(20)
@@ -584,23 +646,35 @@ end
 function Panel:Toggle(text, default, callback)
 	local ui=self.ui
 	local row=self:_row(26)
-	ui:_text(row,text,{Size=size(-54,26)})
-	local b=ui:_button(row,"",{AnchorPoint=Vector2.new(1,.5),Position=UDim2.fromScale(1,.5),Size=offset(46,22)})
+	local label=ui:_text(row,text,{Size=size(-54,26)})
+	local b=ui:_button(row,"",{AnchorPoint=Vector2.new(1,.5),Position=UDim2.fromScale(1,.5),Size=offset(46,22),ClipsDescendants=true})
 	local knob=ui:_frame(b,{Size=offset(16,16),Position=offset(3,3)},"text")
-	local control={value=false}
+	local control={value=false,Row=row,Button=b,Label=label}
+ local switchW=46;local knobW=16
 	function control:Set(value,silent)
 		local v=value==true
 		local changed=v~=self.value;self.value=v
 		ui:_paint(b,"BackgroundColor3",v and "accent" or "field")
 		ui:_paint(knob,"BackgroundColor3",v and "ink" or "muted")
-		local goal=offset(v and 27 or 3,3)
+		local goal=offset(v and math.max(0,switchW-knobW-3) or math.min(3,math.max(0,switchW-knobW)),3)
 		if ui._motionControl then ui:_motionControl(knob,{Position=goal},silent or not changed) else knob.Position=goal end
 		if changed and not silent then call(callback,v) end
 		return self
 	end
 	function control:Get() return self.value end
-	b.Activated:Connect(function() control:Set(not control.value) end)
-	control:Set(default,true)
+	local function fitToggle()
+  local width=math.max(0,row.AbsoluteSize.X)
+  local narrow=width<100
+  switchW=math.min(46,width);knobW=math.max(0,math.min(16,switchW-6))
+  row.Size=size(-5,narrow and 50 or 26)
+  label.Size=narrow and size(0,20) or size(-54,26)
+  b.Position=narrow and UDim2.new(1,0,0,35) or UDim2.fromScale(1,.5)
+  b.Size=offset(switchW,22);knob.Size=offset(knobW,16)
+  control:Set(control.value,true)
+ end
+ row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToggle)
+ b.Activated:Connect(function() control:Set(not control.value) end)
+ control:Set(default,true);fitToggle()
 	return control
 end
 function Panel:Slider(text, min, max, default, callback, step)
@@ -1002,7 +1076,10 @@ function Tab:_layout()
 	local area=self.page.AbsoluteSize
 	if area.X<=1 or area.Y<=1 then return end
 	local rail=self:_syncRail()
-	self.rail.Size=offset(115,area.Y)
+ if rail>0 then rail=math.min(rail,math.floor(area.X*.40)) end
+ self.rail.Size=offset(math.max(0,rail-4),area.Y)
+ self.rail.ClipsDescendants=true
+ self.page.ClipsDescendants=true;self.treeHost.ClipsDescendants=true;self.floating.ClipsDescendants=true
 	local keep={}
 	self.rects={}
 	local function visit(node,x,y,w,h)
@@ -1014,9 +1091,24 @@ function Tab:_layout()
 			if not view then view=self:_stackView(node);self.views[node]=view end
 			view.frame.Position=offset(x,y);view.frame.Size=offset(w,h)
 			local stacked=#node.ids>1
-			view.tabs.Visible=stacked
-			view.body.Position=offset(0,stacked and 27 or 0)
-			view.body.Size=UDim2.new(1,0,1,stacked and -27 or 0)
+   local appearance=self.ui.appearance or {}
+   local pad=stacked and uxSafeInset(appearance.panelRadius or 0,appearance.borderWidth or 0,w,h) or 0
+   local innerW=math.max(0,w-2*pad);local innerH=math.max(0,h-2*pad)
+   local stripH=stacked and math.min(26,innerH) or 0
+   local separator=stacked and math.min(1,math.max(0,innerH-stripH)) or 0
+   view.tabs.Visible=stacked and stripH>0 and innerW>0
+   view.tabs.Position=offset(pad,pad);view.tabs.Size=offset(innerW,stripH)
+   local bodyH=math.max(0,innerH-stripH-separator)
+   view.body.Position=offset(pad,pad+stripH+separator);view.body.Size=offset(innerW,bodyH)
+   -- A single panel already supplies its own surface and border.
+   if view.stackedAppearance~=stacked then
+    view.stackedAppearance=stacked
+    local function surface(obj)
+     local e=obj and self.ui.appearanceObjects and self.ui.appearanceObjects[obj]
+     if e then e.customInvisible=not stacked;self.ui:_applyAppearanceObject(obj,e) end
+    end
+    surface(view.frame);surface(view.frame:FindFirstChildOfClass("UIStroke"))
+   end
 			for i,id in ipairs(node.ids) do
 				local p=self.byId[id]
 				if p and p.side~="floating" then
@@ -1037,7 +1129,7 @@ function Tab:_layout()
 					self.ui:_paint(b,"BackgroundColor3",node.active==id and "accent" or "field")
 					self.ui:_paint(b,"TextColor3",node.active==id and "ink" or "text")
 					p.frame.Parent=view.body;p.frame.Position=offset(0,0)
-					p.frame.Size=p.collapsed and size(0,HEADER) or UDim2.fromScale(1,1)
+					p.frame.Size=p.collapsed and size(0,math.min(HEADER,bodyH)) or UDim2.fromScale(1,1)
 					p.frame.ZIndex=1;p.frame.Visible=node.active==id
 				end
 			end
@@ -1531,18 +1623,39 @@ function NExisUI:Modal(title,message,actions)
 	local shade=self:_frame(self.root,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(0,0,0),
 		BackgroundTransparency=.35,ZIndex=200,Active=true})
 	self.modal=shade
-	local modal=self:_frame(shade,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.new(.85,0,0,170)},"panel")
-	make("UISizeConstraint",{MaxSize=Vector2.new(430,170)},modal);self:_stroke(modal)
-	self:_text(modal,title,{Position=offset(12,6),Size=size(-24,28),Font=Enum.Font.BuilderSansBold,TextSize=17})
-	self:_text(modal,message,{Position=offset(12,40),Size=size(-24,72),TextWrapped=true})
-	local buttons=self:_frame(modal,{Position=UDim2.new(0,12,1,-44),Size=size(-24,32),BackgroundTransparency=1})
-	list(buttons,5,Enum.FillDirection.Horizontal)
+	local modal=self:_frame(shade,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),ClipsDescendants=true},"panel")
+	self:_stroke(modal)
+	local scroll=self:_scroll(modal,{CanvasSize=offset(0,150)})
+	local content=self:_frame(scroll,{Size=offset(180,150),BackgroundTransparency=1,ClipsDescendants=true})
+	local heading=self:_text(content,title,{Position=offset(0,0),Size=size(0,28),Font=Enum.Font.BuilderSansBold,TextSize=17})
+	local info=self:_text(content,message,{Position=offset(0,32),Size=size(0,72),TextWrapped=true})
+	local buttons=self:_frame(content,{Position=offset(0,111),Size=size(0,34),BackgroundTransparency=1,ClipsDescendants=true})
 	local options=actions or {{text="OK"}}
+	local actionButtons={}
+	local connection
 	local function close() if shade.Parent then discard(self,shade) end;if self.modal==shade then self.modal=nil end end
 	for i,a in ipairs(options) do
-		local b=self:_button(buttons,a.text or "OK",{LayoutOrder=i,Size=UDim2.new(1/#options,-5,1,0)},i==1 and "accent" or "field")
-		b.Activated:Connect(function() close();call(a.callback) end)
+		local b=self:_button(buttons,a.text or "OK",{LayoutOrder=i,ClipsDescendants=true},i==1 and "accent" or "field")
+		actionButtons[i]=b;b.Activated:Connect(function() close();call(a.callback) end)
 	end
+	local function fitModal()
+		if not modal.Parent then return end
+		local v=self.root.AbsoluteSize;local m=math.min(6,math.floor(math.min(v.X,v.Y)/4))
+		local w=math.max(0,math.min(430,v.X*.85,v.X-2*m));local h=math.max(0,math.min(190,v.Y-2*m))
+		local a=self.appearance or {};local pad=math.min(math.max(10,uxSafeInset(a.panelRadius or 0,a.borderWidth or 1,w,h)),math.floor(math.min(w,h)/2))
+		modal.Size=offset(w,h);scroll.Position=offset(pad,pad);scroll.Size=UDim2.new(1,-2*pad,1,-2*pad)
+		local gutter=math.max(5,(scroll.ScrollBarThickness or 4)+2);local available=math.max(0,w-2*pad-gutter)
+		local cw=math.max(90,available);local cols=math.max(1,math.min(#actionButtons,math.floor((cw+5)/90)))
+		local bw=math.max(0,math.floor((cw-5*(cols-1))/cols));local rows=math.max(1,math.ceil(#actionButtons/cols))
+		local contentH=111+rows*37
+		content.Size=offset(cw,contentH);buttons.Size=size(0,rows*37)
+		for i,b in ipairs(actionButtons) do b.Size=offset(bw,32);b.Position=offset(((i-1)%cols)*(bw+5),math.floor((i-1)/cols)*37) end
+		scroll.ScrollingDirection=cw>available and Enum.ScrollingDirection.XY or Enum.ScrollingDirection.Y
+		scroll.CanvasSize=offset(cw>available and cw+gutter or 0,contentH)
+	end
+	connection=self.root:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitModal)
+	shade.Destroying:Connect(function() if connection then connection:Disconnect();connection=nil end end)
+	fitModal()
 	if self._motionModal then self:_motionModal(shade,modal) end
 	return close
 end
@@ -2190,13 +2303,28 @@ function NExisUI:OpenCommandPalette()
 	local popup=self:_frame(frame,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.fromScale(.5,.10),
 		Size=UDim2.new(.88,0,.72,0),ClipsDescendants=true},"panel")
 	make("UISizeConstraint",{MaxSize=Vector2.new(520,420)},popup);self:_stroke(popup)
-	self:_text(popup,"Command palette",{Position=offset(10,4),Size=size(-50,26),Font=Enum.Font.BuilderSansBold})
+	local heading=self:_text(popup,"Command palette",{Position=offset(10,4),Size=size(-50,26),Font=Enum.Font.BuilderSansBold})
 	local close=self:_button(popup,"Close",{Position=UDim2.new(1,-34,0,4),Size=offset(30,26)})
 	local box=make("TextBox",{Position=offset(10,34),Size=size(-20,34),Text="",PlaceholderText="Search commands and panels",
 		Font=Enum.Font.BuilderSans,TextSize=14,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left},popup)
 	self:_paint(box,"BackgroundColor3","field");self:_paint(box,"TextColor3","text");self:_paint(box,"PlaceholderColor3","muted");inset(box,6)
 	local results=self:_scroll(popup,{Position=offset(10,76),Size=UDim2.new(1,-20,1,-84)})
 	list(results,3)
+	local function fitPalette()
+		local v=self.root.AbsoluteSize;local w=math.max(0,math.min(520,v.X*.88));local h=math.max(0,math.min(420,v.Y*.72))
+		local a=self.appearance or {};local pad=math.min(math.max(8,uxSafeInset(a.panelRadius or 0,a.borderWidth or 1,w,h)),math.floor(math.min(w,h)/2))
+		popup.Size=offset(w,h)
+		local inner=math.max(0,w-2*pad);local ih=math.max(0,h-2*pad)
+		local closeW=math.min(30,inner);local headH=math.min(26,ih)
+		heading.Position=offset(pad,pad);heading.Size=offset(math.max(0,inner-closeW-4),headH)
+		close.Position=offset(pad+inner-closeW,pad);close.Size=offset(closeW,headH);close.ClipsDescendants=true
+		local searchY=math.min(ih,headH+4);local searchH=math.min(34,math.max(0,ih-searchY))
+		box.Position=offset(pad,pad+searchY);box.Size=offset(inner,searchH);box.ClipsDescendants=true
+		local resultsY=math.min(ih,searchY+searchH+6)
+		results.Position=offset(pad,pad+resultsY);results.Size=offset(inner,math.max(0,ih-resultsY))
+	end
+	local fitConnection=self.root:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitPalette)
+	frame.Destroying:Connect(function() fitConnection:Disconnect() end);fitPalette()
 	local d={frame=frame,box=box,results=results,buttons={},items={},index=1,all=self:_commandItems()}
 	self.commandDialog=d
 	local function drawSelection()
@@ -2549,7 +2677,8 @@ local function normalizeAppearance(values,base)
 	local out={}
 	for k,v in pairs(APPEARANCE_DEFAULT) do out[k]=base[k]==nil and v or base[k] end
 	for _,name in ipairs({"windowRadius","panelRadius","controlRadius","indicatorRadius","imageRadius"}) do
-		out[name]=math.floor(bounded(values[name],out[name],0,36)+.5)
+		-- Legacy keys are accepted in saved layouts but no longer affect geometry.
+		out[name]=0
 	end
 	out.borderWidth=bounded(values.borderWidth,out.borderWidth,0,4)
 	for _,name in ipairs({"borderTransparency","windowTransparency","panelTransparency","controlTransparency"}) do
@@ -2568,16 +2697,13 @@ local function normalizeAppearance(values,base)
 	return out
 end
 APPEARANCES.Square=normalizeAppearance({})
-APPEARANCES.Soft=normalizeAppearance({windowRadius=8,panelRadius=5,controlRadius=4,indicatorRadius=4,imageRadius=6,windowPadding=4})
-APPEARANCES.Rounded=normalizeAppearance({windowRadius=18,panelRadius=12,controlRadius=9,indicatorRadius=12,imageRadius=12,
-	windowPadding=8,dockGap=8,tabHeight=32})
-APPEARANCES.Pill=normalizeAppearance({windowRadius=20,panelRadius=15,controlRadius=30,indicatorRadius=30,imageRadius=24,
-	windowPadding=9,dockGap=9,tabHeight=34})
+-- Legacy preset IDs are still accepted; only their non-radius properties remain.
+APPEARANCES.Soft=normalizeAppearance({windowPadding=4})
+APPEARANCES.Rounded=normalizeAppearance({windowPadding=8,dockGap=8,tabHeight=32})
+APPEARANCES.Pill=normalizeAppearance({windowPadding=9,dockGap=9,tabHeight=34})
 APPEARANCES.Borderless=normalizeAppearance({borderWidth=0,windowPadding=4,dockGap=6})
-APPEARANCES.Translucent=normalizeAppearance({windowRadius=14,panelRadius=10,controlRadius=6,indicatorRadius=6,imageRadius=9,
-	windowTransparency=.23,panelTransparency=.18,controlTransparency=.15,borderTransparency=.4,windowPadding=6})
-APPEARANCES.Sidebar=normalizeAppearance({windowRadius=12,panelRadius=8,controlRadius=6,indicatorRadius=8,imageRadius=10,
-	navigation="Left",header="Profile",windowPadding=7,dockGap=8,sidebarWidth=144,tabHeight=33})
+APPEARANCES.Translucent=normalizeAppearance({windowTransparency=.23,panelTransparency=.18,controlTransparency=.15,borderTransparency=.4,windowPadding=6})
+APPEARANCES.Sidebar=normalizeAppearance({navigation="Left",header="Profile",windowPadding=7,dockGap=8,sidebarWidth=144,tabHeight=33})
 P.Midnight={background="#0D1020",toolbar="#151A2E",panel="#1C233B",field="#10152A",border="#303A58",
 	text="#E3E9FB",muted="#99A6C8",accent="#A1A9F8",ink="#15182D",good="#89D6AD"}
 P.Forest={background="#0E1613",toolbar="#16221C",panel="#1F2C23",field="#131B17",border="#34483C",
@@ -2586,14 +2712,6 @@ P.Rose={background="#181216",toolbar="#221920",panel="#30232C",field="#1B141A",b
 	text="#F4E7EE",muted="#C0A3B4",accent="#E6ABC9",ink="#2C1924",good="#9DDABC"}
 local function appearanceCopy(t)
 	local out={};for k,v in pairs(t) do out[k]=v end;return out
-end
-local function roundedRole(obj,role,a)
-	if role=="window" then return a.windowRadius
-	elseif role=="panel" or role=="chrome" then return a.panelRadius
-	elseif role=="indicator" then return a.indicatorRadius
-	elseif role=="image" then return a.imageRadius
-	elseif role=="control" or role=="badge" then return a.controlRadius end
-	return 0
 end
 local function alphaFor(role,a)
 	if role=="window" then return a.windowTransparency end
@@ -2611,14 +2729,10 @@ function NExisUI:_applyAppearanceObject(obj,entry)
 		return
 	end
 	if entry.role=="scroll" then if obj.ScrollBarThickness~=a.scrollbarWidth then obj.ScrollBarThickness=a.scrollbarWidth end;return end
-	local radius=roundedRole(obj,entry.role,a)
-	if entry.corner and not entry.corner.Parent then entry.corner=nil end
- if not entry.corner then entry.corner=obj:FindFirstChildOfClass("UICorner") end
- if obj:IsA("ScrollingFrame") then radius=0 end
- if radius>0 and not entry.corner then
-		entry.corner=make("UICorner",{CornerRadius=UDim.new(0,radius)},obj)
-	elseif entry.corner and (entry.corner.CornerRadius.Scale~=0 or entry.corner.CornerRadius.Offset~=radius) then entry.corner.CornerRadius=UDim.new(0,radius) end
-	entry.lastRadius=radius
+ -- Only destroy a corner owned by the old appearance engine. Developer-created
+ -- native shapes and intentional component markers are not modified.
+ if entry.corner and entry.corner.Parent==obj then entry.corner:Destroy() end
+ entry.corner=nil;entry.lastRadius=0
 	if entry.alpha~=nil then
 		local alpha=entry.alpha+(1-entry.alpha)*alphaFor(entry.role,a)
 		if entry.idle~=alpha or obj.BackgroundTransparency~=alpha then obj.BackgroundTransparency=alpha end
@@ -2683,7 +2797,9 @@ function NExisUI:RegisterAppearance(name,values)
 	return true
 end
 function NExisUI:GetAppearances()
-	local out={};for name in pairs(APPEARANCES) do table.insert(out,name) end
+	local out={};for name in pairs(APPEARANCES) do
+		if name~="Soft" and name~="Rounded" and name~="Pill" then table.insert(out,name) end
+	end
 	for name in pairs(self.customAppearances or {}) do if not APPEARANCES[name] then table.insert(out,name) end end
 	table.sort(out);return out
 end
@@ -2698,11 +2814,11 @@ end
 function NExisUI:_applyChrome()
 	if self.unloaded or not self.pinnedList then return end
 	local a=self.appearance or APPEARANCE_DEFAULT
-	local margin=math.max(a.windowPadding,uxInset(a.windowRadius,a.borderWidth))
 	local width=self.main.AbsoluteSize.X
 	local height=self.main.AbsoluteSize.Y
 	if width<=1 then width=self.requestedSize.X end
 	if height<=1 then height=self.requestedSize.Y end
+ local margin=math.min(math.max(a.windowPadding,uxSafeInset(a.windowRadius,a.borderWidth,width,height)),math.floor(math.min(width,height)/2))
 	local bar=self.titleBar.Parent
 	local footer=self.status.Parent
 	local profile=a.header=="Profile"
@@ -2777,7 +2893,7 @@ function NExisUI:_applyAppearance()
 	local previous=self.appearanceApplied
 	local a=self.appearance
 	local changed=not previous
-	for _,key in ipairs({"navigation","header","windowPadding","windowRadius","borderWidth","sidebarWidth","tabHeight","showAvatar","showStatus","dockGap","dockHandleStyle","dockHandleSize"}) do if not previous or previous[key]~=a[key] then changed=true end end
+	for _,key in ipairs({"navigation","header","windowPadding","borderWidth","sidebarWidth","tabHeight","showAvatar","showStatus","dockGap","dockHandleStyle","dockHandleSize"}) do if not previous or previous[key]~=a[key] then changed=true end end
 	self.appearanceApplied=appearanceCopy(a)
 	if changed then self:_applyChrome();for _,tab in ipairs(self.tabs) do tab:RequestLayout() end end
 	-- Subscribers are internal controls or developer callbacks.
@@ -2788,7 +2904,7 @@ function NExisUI:SetAppearance(value)
 	if type(value)=="string" then
 		a=(self.customAppearances and self.customAppearances[value]) or APPEARANCES[value]
 		if not a then return false,"Unknown appearance" end
-		name=value;a=appearanceCopy(a)
+		name=value;a=normalizeAppearance(a)
 	elseif type(value)=="table" then
 		local base=APPEARANCES[value.preset] or (self.customAppearances and self.customAppearances[value.preset]) or self.appearance or APPEARANCE_DEFAULT
 		a=normalizeAppearance(value,base);name=type(value.name)=="string" and #value.name<=48 and value.name or "Custom"
@@ -2801,8 +2917,9 @@ function NExisUI:PatchAppearance(values)
 	self.appearance=normalizeAppearance(values,self.appearance or APPEARANCE_DEFAULT)
 	self.appearanceName="Custom";self:_applyAppearance();return true
 end
-function NExisUI:SetCornerRadius(radius)
-	return self:PatchAppearance({windowRadius=radius,panelRadius=radius,controlRadius=radius,indicatorRadius=radius,imageRadius=radius})
+-- Kept as a compatibility no-op for scripts written against older versions.
+function NExisUI:SetCornerRadius(_)
+ return true
 end
 function NExisUI:OnAppearanceChanged(callback)
 	assert(type(callback)=="function","Expected callback")
@@ -2952,7 +3069,7 @@ local FRIENDLY_KEYS={LeftControl="LCtrl",RightControl="RCtrl",LeftShift="LShift"
 keyName=function(key) return key==Enum.KeyCode.Unknown and "None" or FRIENDLY_KEYS[key.Name] or key.Name end
 function Panel:IdentityCard(title,subtitle,icon)
 	local ui=self.ui;local row=self:_row(62)
-	local card=ui:_frame(row,{Size=UDim2.fromScale(1,1)},"panel");ui:_stroke(card)
+	local card=ui:_frame(row,{Size=UDim2.fromScale(1,1),ClipsDescendants=true},"panel");ui:_stroke(card)
 	local picture=ui:_frame(card,{Position=offset(6,6),Size=offset(50,50)},"field")
 	ui:_registerAppearance(picture,"image",0)
 	local url=imageUri(icon)
@@ -2964,7 +3081,28 @@ function Panel:IdentityCard(title,subtitle,icon)
 	end
 	local heading=ui:_text(card,title,{Position=offset(65,4),Size=size(-73,27),Font=Enum.Font.BuilderSansBold,TextSize=16})
 	local note=ui:_text(card,subtitle or "",{Position=offset(65,31),Size=size(-73,24),TextSize=12},"muted")
-	return {frame=card,title=heading,subtitle=note,image=image}
+	local function fitIdentity()
+  local w=math.max(0,row.AbsoluteSize.X)
+  local a=ui.appearance or {}
+  local pad=math.max(6,uxSafeInset(a.panelRadius or 0,a.borderWidth or 0,w,62))
+  pad=math.min(pad,math.floor(w/2))
+  local inner=math.max(0,w-2*pad);local narrow=inner<104
+  if narrow then
+   local imageW=math.min(40,inner)
+   row.Size=size(-5,math.max(62,2*pad+imageW+45))
+   picture.Position=offset(math.floor((w-imageW)/2),pad);picture.Size=offset(imageW,imageW)
+   heading.Position=offset(pad,pad+imageW+2);heading.Size=offset(inner,23)
+   note.Position=offset(pad,pad+imageW+25);note.Size=offset(inner,18)
+  else
+   local imageW=math.max(0,math.min(50,62-2*pad))
+   row.Size=size(-5,62);picture.Position=offset(pad,pad);picture.Size=offset(imageW,imageW)
+   local left=pad+imageW+8;local textW=math.max(0,w-left-pad)
+   heading.Position=offset(left,4);heading.Size=offset(textW,27)
+   note.Position=offset(left,31);note.Size=offset(textW,24)
+  end
+ end
+ row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitIdentity);fitIdentity()
+ return {frame=card,title=heading,subtitle=note,image=image}
 end
 function Panel:Hub(name,icon)
 	self:IdentityCard(name,"Application",icon)
@@ -3076,11 +3214,6 @@ function Panel:AppearanceControls(options)
 	self:Separator()
 	self:Label("Geometry")
 	for _,item in ipairs({
-		{"windowRadius","Window corners",0,36,1},
-		{"panelRadius","Panel corners",0,36,1},
-		{"controlRadius","Control corners",0,36,1},
-		{"indicatorRadius","Slider / switch corners",0,30,1},
-		{"imageRadius","Image corners",0,36,1},
 		{"dockGap","Dock spacing",3,14,1},
         {"dockHandleSize","Dock handle size",3,12,1},
 		{"windowPadding","Window padding",0,16,1},
@@ -3109,8 +3242,7 @@ function Panel:AppearanceControls(options)
 	controls.showStatus=self:Toggle("Status readout",ui.appearance.showStatus,patch("showStatus"))
 	controls.animations=self:Toggle("UI animations",ui.motionEnabled~=false,function(v) ui:SetAnimations(v) end)
 	if options.accent~=false then controls.accent=self:ColorPicker("Custom accent",ui.palette.accent,function(v) ui:SetAccentColor(v);controls.theme:Set("Custom accent",true) end) end
-	self:ButtonGroup({{text="Reset shape",callback=function() ui:SetAppearance("Square") end},
-		{text="Round all",callback=function() ui:SetCornerRadius(12) end}})
+	self:Button("Reset appearance",function() ui:SetAppearance("Square") end)
 	local unsubscribe=ui:OnAppearanceChanged(function(data,name)
 		if self.destroyed then return end
 		for key,value in pairs(data) do if controls[key] and controls[key].Set then controls[key]:Set(value,true) end end
@@ -4482,8 +4614,14 @@ do
  end
  local function rect(shape,x,y,w,h,s,filled,circle)
   local obj=part(shape,1,"Frame");box(obj,x,y,w,h)
-  local corner=decoration(shape,obj,"UICorner","DrawCorner")
-  corner.CornerRadius=circle and UDim.new(.5,0) or UDim.new(0,n(s.Radius,0,0,1000))
+  -- Explicit custom graphics keep their requested shapes; ordinary rectangles do not allocate corners.
+  local radius=n(s.Radius,0,0,1000)
+  if circle or radius>0 then
+   local corner=decoration(shape,obj,"UICorner","DrawCorner")
+   corner.CornerRadius=circle and UDim.new(.5,0) or UDim.new(0,radius)
+  else
+   local corner=obj:FindFirstChild("DrawCorner");if corner then corner:Destroy() end
+  end
   if filled then fill(shape,obj,s)
   else
    obj.BackgroundTransparency=1
@@ -5599,11 +5737,12 @@ do
   if self.closed then return end
   local ui=self.ui;local v=ui.root.AbsoluteSize
   local p=self.anchor.AbsolutePosition-ui.root.AbsolutePosition;local a=self.anchor.AbsoluteSize
-  local w=math.min(math.max(100,self.options.Width or a.X),math.max(1,v.X-8))
-  local maxH=math.min(self.options.MaxHeight or 280,math.max(1,v.Y-8))
+  local margin=math.min(4,math.floor(math.min(v.X,v.Y)/4))
+  local w=math.min(math.max(100,self.options.Width or a.X),math.max(0,v.X-2*margin))
+  local maxH=math.min(self.options.MaxHeight or 280,math.max(0,v.Y-2*margin))
   local aStyle=ui.appearance or APPEARANCE_DEFAULT
   local pad=math.max(4,uxInset(aStyle.panelRadius,aStyle.borderWidth))
-  pad=math.min(pad,math.max(1,math.floor((w-1)/3)),math.max(1,math.floor((maxH-1)/3)))
+  pad=math.min(pad,math.max(0,math.floor((w-1)/3)),math.max(0,math.floor((maxH-1)/3)))
   local h=math.min(maxH,self.contentHeight+2*pad)
   if self.padding~=pad then
    self.padding=pad;self.scroll.Position=offset(pad,pad);self.scroll.Size=UDim2.new(1,-2*pad,1,-2*pad)
@@ -5611,7 +5750,7 @@ do
   local x,y=p.X,p.Y+a.Y+4
   if self.options.Position then x=self.options.Position.X;y=self.options.Position.Y
   elseif y+h>v.Y-4 and p.Y-h-4>=0 then y=p.Y-h-4 end
-  self.frame.Position=offset(math.clamp(x,4,math.max(4,v.X-w-4)),math.clamp(y,4,math.max(4,v.Y-h-4)))
+  self.frame.Position=offset(math.clamp(x,margin,math.max(margin,v.X-w-margin)),math.clamp(y,margin,math.max(margin,v.Y-h-margin)))
   self.frame.Size=offset(w,h);self.scroll.CanvasSize=offset(0,self.contentHeight)
  end
  function Popup:Close(reason)
@@ -5953,6 +6092,13 @@ do
    local b=ui:_button(row,tostring(v),{Position=UDim2.new((i-1)/n,0,0,23),Size=UDim2.new(1/n,-2,0,30)});ui:_stroke(b)
    table.insert(buttons,{value=v,button=b});b.Activated:Connect(function() if c.enabled then c:Set(v) end end)
   end
+  local function fitSegments()
+   local width=math.max(0,math.floor(row.AbsoluteSize.X));local cols=math.max(1,math.min(n,math.floor((width+4)/76)))
+   local gap=math.min(4,width);local bw=math.max(0,math.floor((width-gap*(cols-1))/cols))
+   for i,item in ipairs(buttons) do local b=item.button;b.ClipsDescendants=true;b.Position=offset(((i-1)%cols)*(bw+gap),23+math.floor((i-1)/cols)*34);b.Size=offset(bw,30) end
+   row.Size=size(-5,23+math.max(1,math.ceil(#buttons/cols))*34-3)
+  end
+  row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitSegments);fitSegments()
   c:Set(table.find(options,default) and default or options[1],true);return c
  end
  function Panel:Question(question,answer)
@@ -6135,12 +6281,13 @@ do
   end
   local width=groupWidth(ui,scroll)
   local needsMenu=#group>0 and total>math.max(0,width-8)
-  local reserve=needsMenu and 34 or 0
+  local reserve=needsMenu and math.min(34,width) or 0
+  local menuW=math.min(30,reserve)
   local original=scroll.Size
-  overflow.Position=UDim2.new(scroll.Position.X.Scale+original.X.Scale,scroll.Position.X.Offset+original.X.Offset-30,
+  overflow.Position=UDim2.new(scroll.Position.X.Scale+original.X.Scale,scroll.Position.X.Offset+original.X.Offset-menuW,
    scroll.Position.Y.Scale,scroll.Position.Y.Offset+4)
-  overflow.Size=offset(30,ui.appearance.tabHeight)
-  overflow.Visible=needsMenu
+  overflow.Size=offset(menuW,ui.appearance.tabHeight)
+  overflow.Visible=needsMenu and menuW>0
   scroll.Size=UDim2.new(original.X.Scale,original.X.Offset-reserve,original.Y.Scale,original.Y.Offset)
   scroll.ScrollingEnabled=false
   scroll.CanvasPosition=Vector2.new(0,0);scroll.CanvasSize=offset(0,0)
@@ -6248,8 +6395,9 @@ end
 -- v2.3.0: NExisUI branding, adaptive text tooltips and the user's startup presenter.
 do
  NExisUI.VERSION="2.3.0"
- local textService
+ local textService,tooltipGuiService
  pcall(function() textService=game:GetService("TextService") end)
+ pcall(function() tooltipGuiService=game:GetService("GuiService") end)
  local function textKind(obj)
   return obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")
  end
@@ -6308,7 +6456,10 @@ do
  end
  local function settings(ui)
   if not ui.tooltipOptions then ui.tooltipOptions={Enabled=true,Delay=.35,MaxWidth=420} end
-  return ui.tooltipOptions
+  local cfg=ui.tooltipOptions
+  if cfg.OffsetX==nil then cfg.OffsetX=14 end
+  if cfg.OffsetY==nil then cfg.OffsetY=18 end
+  return cfg
  end
  function NExisUI:GetTooltipOptions() return copyDict(settings(self)) end
  function NExisUI:SetTooltipOptions(options)
@@ -6317,10 +6468,13 @@ do
   if options.Enabled~=nil then cfg.Enabled=options.Enabled~=false end
   if options.Delay~=nil then cfg.Delay=bounded(options.Delay,.35,0,3) end
   if options.MaxWidth~=nil then cfg.MaxWidth=bounded(options.MaxWidth,420,100,800) end
+  if options.OffsetX~=nil then cfg.OffsetX=bounded(options.OffsetX,14,6,48) end
+  if options.OffsetY~=nil then cfg.OffsetY=bounded(options.OffsetY,18,6,48) end
   self:HideTooltip();return true
  end
  function NExisUI:SetTextTooltips(enabled) self:SetTooltipOptions({Enabled=enabled==true});return self end
  function NExisUI:HideTooltip()
+  if self.tooltipCursorClock then self.tooltipCursorClock:Disconnect();self.tooltipCursorClock=nil end
   if self.tooltipFrame and self.tooltipFrame.Parent then discard(self,self.tooltipFrame) end
   self.tooltipFrame=nil;self.tooltipTarget=nil;self.tooltipText=nil;self.tooltipViewport=nil
   self.tooltipCandidate=nil;self.tooltipAge=0
@@ -6406,27 +6560,53 @@ do
   end
   return best,bestText
  end
+ -- UIS:GetMouseLocation is in full-screen pixels. AbsolutePosition is in
+ -- CoreUISafeInsets coordinates, so convert to that space before root-local placement.
+ local function tooltipPointer(ui)
+  if UIS.MouseEnabled==false then return nil end
+  local ok,p=pcall(function() return UIS:GetMouseLocation() end)
+  if not ok or not p or not finite(p.X,nil) or not finite(p.Y,nil) then return nil end
+  local insetX,insetY=0,0
+  if tooltipGuiService then
+   local valid,topLeft=pcall(function() return tooltipGuiService:GetGuiInset() end)
+   if valid and topLeft then insetX=finite(topLeft.X,0);insetY=finite(topLeft.Y,0) end
+  end
+  return p.X-insetX,p.Y-insetY
+ end
  local function positionTip(ui)
   local target,frame=ui.tooltipTarget,ui.tooltipFrame
-  if not target or not frame or not frame.Parent then return end
+  if not target or not frame or not frame.Parent then ui:HideTooltip();return end
   local x,y,w,h=visibleRect(ui,target)
   if not x then ui:HideTooltip();return end
   local v=ui.root.AbsoluteSize;local origin=ui.root.AbsolutePosition
+  if v.X<24 or v.Y<24 then ui:HideTooltip();return end
   local tw,th=frame.Size.X.Offset,frame.Size.Y.Offset
-  x=x-origin.X;y=y-origin.Y
-  local top=y+h+6
-  if top+th>v.Y-4 then top=y-th-6 end
-  frame.Position=offset(math.clamp(x,4,math.max(4,v.X-tw-4)),math.clamp(top,4,math.max(4,v.Y-th-4)))
+  local cfg=settings(ui)
+  local px,py=tooltipPointer(ui)
+  -- A non-mouse device retains target-relative tooltips.
+  if not px then px=x+w*.5;py=y+h end
+  px=px-origin.X;py=py-origin.Y
+  local left,top=px+cfg.OffsetX,py+cfg.OffsetY
+  if left+tw>v.X-4 then left=px-tw-cfg.OffsetX end
+  if top+th>v.Y-4 then top=py-th-cfg.OffsetY end
+  left=math.floor(math.clamp(left,4,math.max(4,v.X-tw-4)))
+  top=math.floor(math.clamp(top,4,math.max(4,v.Y-th-4)))
+  local previous=frame.Position
+  if previous.X.Offset~=left or previous.Y.Offset~=top or previous.X.Scale~=0 or previous.Y.Scale~=0 then
+   frame.Position=offset(left,top)
+  end
  end
  function NExisUI:_showTextTooltip(obj,text)
   self:HideTooltip()
   local cfg=settings(self);local v=self.root.AbsoluteSize
   if v.X<24 or v.Y<24 then return end
   self.tooltipBuilding=true
-  local frame=self:_frame(self.root,{Name="NExisUITextTooltip",Size=offset(100,30),ZIndex=250,Active=false,ClipsDescendants=true},"toolbar")
+  local frame=self:_frame(self.root,{Name="NExisUITextTooltip",Size=offset(100,30),ZIndex=250,Active=false,Selectable=false,ClipsDescendants=true},"toolbar")
+  pcall(function() frame.Interactable=false end)
   self:_stroke(frame)
   local label=self:_text(frame,text,{Name="TooltipText",Position=offset(9,7),Size=UDim2.new(1,-18,1,-14),
-   TextWrapped=true,TextTruncate=Enum.TextTruncate.None,TextYAlignment=Enum.TextYAlignment.Top,Active=false},"text")
+   TextWrapped=true,TextTruncate=Enum.TextTruncate.None,TextYAlignment=Enum.TextYAlignment.Top,Active=false,Selectable=false},"text")
+  pcall(function() label.Interactable=false end)
   self.tooltipBuilding=false
   local naturalW=measure(label,text)
   local width=math.min(math.max(1,v.X-8),cfg.MaxWidth,math.max(48,naturalW+18))
@@ -6435,6 +6615,10 @@ do
   self.tooltipFrame=frame;self.tooltipTarget=obj;self.tooltipText=text;self.tooltipViewport=Vector2.new(v.X,v.Y)
   self.tooltipCandidate=obj;self.tooltipAge=cfg.Delay
   positionTip(self)
+  -- Follow the pointer every rendered frame only while a tooltip exists.
+  if self.tooltipFrame==frame and frame.Parent then
+   self.tooltipCursorClock=RunService.RenderStepped:Connect(function() positionTip(self) end)
+  end
  end
  function NExisUI:_stepTextTooltips(dt)
   if self.unloaded or self.releaseClosing then return end
@@ -6509,7 +6693,7 @@ do
   local ok,err=pcall(function()
    local player=Players.LocalPlayer
    if not player then error("Local player unavailable") end
-   local playerGui=options.parent or player:WaitForChild("PlayerGui")
+   local playerGui=Runtime.Parent(options,player)
    local tweenService=game:GetService("TweenService")
    local contentProvider=game:GetService("ContentProvider")
    local image=presenterImage
@@ -6526,7 +6710,10 @@ do
    if not ready or not success then error("Presenter asset unavailable") end
    local old=playerGui:FindFirstChild("NExisUI_Presenter")
    if old then old:Destroy() end
-   gui=make("ScreenGui",{Name="NExisUI_Presenter",IgnoreGuiInset=true,ResetOnSpawn=false,DisplayOrder=1000},playerGui)
+   gui=make("ScreenGui",{Name="NExisUI_Presenter",IgnoreGuiInset=true,ResetOnSpawn=false,DisplayOrder=1000},nil)
+   local mounted=pcall(function() gui.Parent=playerGui end)
+   if not mounted then gui.Parent=player:WaitForChild("PlayerGui") end
+   Runtime.Protect(gui,options)
    local camera=workspace and workspace.CurrentCamera
    local viewport=camera and camera.ViewportSize
    local scale=viewport and math.min(1,viewport.X*.9/340) or 1
@@ -6571,7 +6758,7 @@ do
  local oldNew=NExisUI.new
  function NExisUI.new(options)
   options=options or {}
-  if options.intro~=false then NExisUI.PlayIntro({parent=options.parent}) end
+  if options.intro~=false then NExisUI.PlayIntro({parent=options.parent,isolatedGui=options.isolatedGui,protectGui=options.protectGui}) end
   local ui=oldNew(options)
   if ui.unloaded then return ui end
   if type(options.tooltips)=="table" then ui:SetTooltipOptions(options.tooltips)
@@ -7699,11 +7886,7 @@ do
    if s.Font~=nil then set(self,t,"Font",s.Font) end
   end
   if s.IconColor then for _,child in ipairs(obj:GetDescendants()) do if child:IsA("ImageLabel") then set(self,child,"ImageColor3",color(s.IconColor)) end end end
-  if s.BorderRadius~=nil and not obj:IsA("ScrollingFrame") then
-   local corner=obj:FindFirstChildOfClass("UICorner")
-   if not corner then corner=make("UICorner",{CornerRadius=UDim.new(0,0)},obj);table.insert(self.created,corner) end
-   set(self,corner,"CornerRadius",UDim.new(0,bounded(s.BorderRadius,0,0,32)))
-  end
+  -- BorderRadius is a legacy style key. Square widgets never create a UICorner.
   if s.BorderWidth~=nil or s.BorderColor~=nil then
    local stroke=obj:FindFirstChildOfClass("UIStroke")
    if not stroke then stroke=ui:_stroke(obj);table.insert(self.created,stroke) end
@@ -8424,7 +8607,6 @@ do
   local cover=make("Frame",{Name="NExisUIMotionCover",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
    ZIndex=10000,Active=block==true,Selectable=false},parent)
   ui:_paint(cover,"BackgroundColor3",color or "background")
-  local corner=parent:FindFirstChildOfClass("UICorner");if corner then make("UICorner",{CornerRadius=corner.CornerRadius},cover) end
   return cover
  end
  -- Transform a content frame within its existing clipped container.
@@ -8691,8 +8873,15 @@ do
   if self.unloaded or self.releaseClosing then return end
   local ui=self
   local row=self:_frame(self.toasts,{Size=size(0,44),BackgroundTransparency=1,ClipsDescendants=true})
-  local box=self:_frame(row,{Size=UDim2.fromScale(1,1)},"panel")
-  self:_stroke(box);self:_text(box,message,{Position=offset(9,0),Size=size(-18,44),TextWrapped=true})
+  local box=self:_frame(row,{Size=UDim2.fromScale(1,1),ClipsDescendants=true},"panel")
+  self:_stroke(box)
+  local label=self:_text(box,message,{TextWrapped=true})
+  local function fitToast()
+   local w=math.max(0,box.AbsoluteSize.X);local a=ui.appearance or {}
+   local pad=math.min(math.max(9,uxSafeInset(a.panelRadius or 0,a.borderWidth or 1,w,44)),math.floor(w/2))
+   label.Position=offset(pad,4);label.Size=size(-2*pad,36)
+  end
+  box:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToast);fitToast()
   local handle={closed=false,Frame=row}
   function handle:Dismiss()
    if self.closed then return end;self.closed=true
@@ -8830,54 +9019,64 @@ do
  function NExisUI:_refreshIcons(...) local r=previousIcons(self,...);refit(self);return r end
  local previousFont=NExisUI.SetFontScale
  function NExisUI:SetFontScale(...) local r=previousFont(self,...);refit(self);return r end
- -- Rounded outer surfaces need their own safe child geometry, not just UICorner.
+ -- Rectangular chrome uses bounded stroke clearance and clipped children.
  function Panel:_layoutUXChrome()
   if self.destroyed or not self.frame.Parent or not self.header then return end
   local a=self.ui.appearance or APPEARANCE_DEFAULT
   local c=self.customChrome or {}
   local header=self.header.Parent
-  local radius=a.panelRadius or 0
-  local entry=self.ui.appearanceObjects and self.ui.appearanceObjects[self.frame]
-  if entry and entry.corner and entry.corner.Parent then radius=entry.corner.CornerRadius.Offset end
-  local w=math.max(1,self.frame.AbsoluteSize.X)
-  local safe=math.min(uxInset(radius,a.borderWidth),math.floor(w/5))
-  local right=math.max(3,safe+2)
+  -- Managed window/panel surfaces have square corners.
+  local w=math.max(0,self.frame.AbsoluteSize.X)
+  local h=math.max(0,self.frame.AbsoluteSize.Y)
+  if self.collapsed then h=math.min(h,HEADER) end
+  local safe=uxSafeInset(0,a.borderWidth,w,h)
+  local innerW=math.max(0,w-2*safe)
   local titleBar=c.TitleBar~=false
+  local topInset=self.collapsed and 0 or safe
+  local headerH=titleBar and math.min(HEADER,math.max(0,h-topInset-(self.collapsed and 0 or safe))) or 0
+  assign(header,"Position",offset(safe,topInset))
+  assign(header,"Size",UDim2.new(1,-2*safe,0,headerH))
+  assign(header,"ClipsDescendants",true)
+  assign(header,"Visible",titleBar and headerH>0)
   local canDock=titleBar and c.Dockable~=false and self.dockable~=false
-  local controls={{self.collapse,titleBar},{self.dockButton,canDock and w>=128+safe*2},
-   {self.pinButton,canDock and w>=184+safe*2},{self.detachButton,canDock and w>=224+safe*2}}
-  local total=right
+  local controls={{self.collapse,titleBar},{self.dockButton,canDock and innerW>=128},
+   {self.pinButton,canDock and innerW>=184},{self.detachButton,canDock and innerW>=224}}
+  local total=math.min(3,innerW)
   for _,item in ipairs(controls) do
    local b,show=item[1],item[2]
    if b then
-    assign(b,"Visible",show);assign(b,"Selectable",show)
+    local width=math.min(28,math.max(0,innerW-total))
+    show=show and width>=18 and headerH>=18
+    assign(b,"Visible",show);assign(b,"Selectable",show);assign(b,"ClipsDescendants",true)
     if show then
-     total=total+28
-     assign(b,"Position",UDim2.new(1,-total,0,3));assign(b,"Size",offset(28,26))
-     total=total+4
+     total=total+width
+     local bh=math.min(26,headerH)
+     assign(b,"Position",UDim2.new(1,-total,0,math.floor((headerH-bh)/2)))
+     assign(b,"Size",offset(width,bh));total=math.min(innerW,total+4)
     end
    end
   end
-  assign(self.header,"Position",offset(safe,0))
-  assign(self.header,"Size",size(-math.min(w-1,total+safe+2),HEADER))
-  -- A transparent header is intentional for rounded docks. It avoids a second
-  -- independently rounded surface painting through the outer radius.
+  local titleW=math.max(0,innerW-total)
+  assign(self.header,"Position",offset(0,0))
+  assign(self.header,"Size",UDim2.new(1,-math.min(innerW,total),0,headerH))
+  assign(self.header,"ClipsDescendants",true)
   local he=self.ui.appearanceObjects and self.ui.appearanceObjects[header]
   if he then
-   he.customInvisible=radius>0 or c.Background==false
+   he.customInvisible=c.Background==false
    self.ui:_applyAppearanceObject(header,he)
   end
   local floating=self.side=="floating" and not self.collapsed
-  local grip=floating and c.Resizable~=false and self.resizable~=false
-  assign(self.grip,"Visible",grip);assign(self.grip,"Selectable",grip)
-  assign(self.grip,"Size",offset(24,22))
   local gripInset=math.max(2,safe)
+  local grip=floating and c.Resizable~=false and self.resizable~=false and w>=2*gripInset+18 and h>=2*gripInset+30
+  assign(self.grip,"Visible",grip);assign(self.grip,"Selectable",grip);assign(self.grip,"ClipsDescendants",true)
+  assign(self.grip,"Size",offset(math.max(0,math.min(24,w-2*gripInset)),22))
   assign(self.grip,"Position",UDim2.new(1,-gripInset,1,-gripInset))
-  local top=titleBar and HEADER or 0
-  local bottom=grip and 24+gripInset or safe
+  local top=math.min(h,topInset+headerH)
+  local bottom=math.min(math.max(0,h-top),grip and 24+gripInset or safe)
   local surface=self.nativeCanvas or self.body
-  assign(surface,"Position",offset(0,top))
-  assign(surface,"Size",UDim2.new(1,0,1,-top-bottom))
+  assign(surface,"Position",offset(safe,top))
+  assign(surface,"Size",UDim2.new(1,-2*safe,1,-top-bottom))
+  assign(surface,"ClipsDescendants",true)
  end
  local previousPanelRefresh=Panel._refresh
  function Panel:_refresh() previousPanelRefresh(self);self:_layoutUXChrome() end
@@ -9259,9 +9458,11 @@ do
    local function bind(signal,fn) table.insert(self.connections,signal:Connect(fn)) end
    local function position()
     local v=ui.root.AbsoluteSize;local a=anchor.AbsolutePosition-ui.root.AbsolutePosition
-    local w=math.max(1,math.min(356,v.X-8));local h=math.max(1,math.min(420,v.Y-8))
-    local y=a.Y+anchor.AbsoluteSize.Y+5;if y+h>v.Y-4 then y=a.Y-h-5 end
-    frame.Position=offset(math.clamp(a.X,4,math.max(4,v.X-w-4)),math.clamp(y,4,math.max(4,v.Y-h-4)));frame.Size=offset(w,h)
+    local margin=math.min(4,math.floor(math.min(v.X,v.Y)/4))
+    local w=math.max(0,math.min(356,v.X-2*margin));local h=math.max(0,math.min(420,v.Y-2*margin))
+    local y=a.Y+anchor.AbsoluteSize.Y+5;if y+h>v.Y-margin then y=a.Y-h-5 end
+    frame.Position=offset(math.clamp(a.X,margin,math.max(margin,v.X-w-margin)),math.clamp(y,margin,math.max(margin,v.Y-h-margin)));frame.Size=offset(w,h)
+    if self.FitContent then self:FitContent() end
    end
    position();bind(ui.root:GetPropertyChangedSignal("AbsoluteSize"),position)
    bind(anchor:GetPropertyChangedSignal("AbsolutePosition"),position);bind(anchor:GetPropertyChangedSignal("AbsoluteSize"),position)
@@ -9274,7 +9475,20 @@ do
    end)
    local pad=math.max(8,uxInset(ui.appearance and ui.appearance.panelRadius or 0,ui.appearance and ui.appearance.borderWidth or 1))
    local scroll=ui:_scroll(frame,{Position=offset(pad,pad),Size=UDim2.new(1,-2*pad,1,-2*pad),CanvasSize=offset(0,401)})
-   local body=ui:_frame(scroll,{Size=size(-math.max(5,(ui.appearance and ui.appearance.scrollbarWidth or 4)+2),400),BackgroundTransparency=1})
+   local body=ui:_frame(scroll,{Size=size(-math.max(5,(ui.appearance and ui.appearance.scrollbarWidth or 4)+2),400),BackgroundTransparency=1,ClipsDescendants=true})
+   function self:FitContent()
+    if not frame.Parent then return end
+    local w,h=frame.Size.X.Offset,frame.Size.Y.Offset
+    local padding=math.min(pad,math.floor(math.max(0,math.min(w,h)-1)/2))
+    scroll.Position=offset(padding,padding);scroll.Size=UDim2.new(1,-2*padding,1,-2*padding)
+    local gutter=math.max(5,(ui.appearance and ui.appearance.scrollbarWidth or 4)+2)
+    local available=math.max(0,w-2*padding-gutter)
+    local contentW=math.max(238,available)
+    body.Size=offset(contentW,400)
+    scroll.ScrollingDirection=contentW>available and Enum.ScrollingDirection.XY or Enum.ScrollingDirection.Y
+    scroll.CanvasSize=offset(contentW>available and contentW+gutter or 0,401)
+   end
+   self:FitContent()
    local function button(parent,text,pos,sz,fn,token,icon)
     local b=ui:_button(parent,text,{Position=pos,Size=sz},token or "field");ui:_stroke(b)
     if icon then ui:BindIcon(b,icon) end;b.Activated:Connect(fn);return b
@@ -10028,39 +10242,62 @@ do
   end
   return obj.Parent~=nil
  end
+ -- v3.9.2: Roblox owns wheel/trackpad/touch/scrollbar input. Never rewind
+ -- CanvasPosition from a change signal: Roblox's native wheel already animates it.
  local function same(a,b) return a and b and math.abs(a.X-b.X)<.01 and math.abs(a.Y-b.Y)<.01 end
  local function clampScroll(s,p)
   local viewport=s.AbsoluteWindowSize or s.AbsoluteSize
   local canvas=s.AbsoluteCanvasSize or Vector2.new(s.CanvasSize.X.Scale*viewport.X+s.CanvasSize.X.Offset,s.CanvasSize.Y.Scale*viewport.Y+s.CanvasSize.Y.Offset)
-  return Vector2.new(math.clamp(p.X,0,math.max(0,canvas.X-viewport.X)),math.clamp(p.Y,0,math.max(0,canvas.Y-viewport.Y)))
+  local x=math.max(0,canvas.X-viewport.X);local y=math.max(0,canvas.Y-viewport.Y)
+  if s.ScrollingDirection==Enum.ScrollingDirection.Y then x=0
+  elseif s.ScrollingDirection==Enum.ScrollingDirection.X then y=0 end
+  return Vector2.new(math.clamp(p.X,0,x),math.clamp(p.Y,0,y))
  end
  local function scrollOpts(ui)
-  if not ui.smoothScrollOptions then ui.smoothScrollOptions={Enabled=true,Response=15,WheelWindow=.12} end
+  if not ui.smoothScrollOptions then ui.smoothScrollOptions={Enabled=true,Response=24,WheelMode="Native"} end
   return ui.smoothScrollOptions
  end
+ local function stopClock(ui)
+  if ui.smoothScrollClock then ui.smoothScrollClock:Disconnect();ui.smoothScrollClock=nil end
+ end
+ local function stopScroll(ui,s)
+  if ui.smoothScrollActive then ui.smoothScrollActive[s]=nil end
+  if not next(ui.smoothScrollActive or {}) then stopClock(ui) end
+ end
+ local function cancelAll(ui)
+  if ui.smoothScrollActive then table.clear(ui.smoothScrollActive) end
+  stopClock(ui)
+ end
  local function writeScroll(s,state,value)
-  state.rendered=value
-  if not same(s.CanvasPosition,value) then state.writing=true;s.CanvasPosition=value;state.writing=false end
+  if not same(s.CanvasPosition,value) then s.CanvasPosition=value end
+  state.rendered=s.CanvasPosition
  end
  function NExisUI:_stepSmoothScroll(dt)
-  local active=false;local cfg=scrollOpts(self)
-  for s,state in pairs(self.smoothScrolls or {}) do
-   if state.target then
-    if not s.Parent or not shown(s) or s.ScrollingEnabled==false or not cfg.Enabled then state.target=nil
-    else
-     local p=s.CanvasPosition;local goal=clampScroll(s,state.target);state.target=goal
-     local a=1-math.exp(-cfg.Response*math.max(0,finite(dt,0)))
-     local nextPos=Vector2.new(p.X+(goal.X-p.X)*a,p.Y+(goal.Y-p.Y)*a)
-     if (goal-nextPos).Magnitude<=.5 then nextPos=goal;state.target=nil else active=true end
-     writeScroll(s,state,nextPos)
-    end
+  local active=self.smoothScrollActive
+  if not active then return end
+  local delta=math.max(0,finite(dt,0))
+  for s,state in pairs(active) do
+   -- An external assignment/native scroll wins immediately. Never fight it.
+   if not s.Parent or not shown(s) or s.ScrollingEnabled==false or not scrollOpts(self).Enabled
+    or not same(s.CanvasPosition,state.rendered) then
+    active[s]=nil
+   else
+    state.elapsed=state.elapsed+delta
+    local t=math.clamp(state.elapsed/state.duration,0,1)
+    local k=1-(1-t)^3
+    local goal=clampScroll(s,state.target)
+    local from=state.origin
+    local value=clampScroll(s,Vector2.new(from.X+(goal.X-from.X)*k,from.Y+(goal.Y-from.Y)*k))
+    if t>=1 or (goal-value).Magnitude<=.5 then
+     writeScroll(s,state,goal);active[s]=nil
+    else writeScroll(s,state,value) end
    end
   end
-  if not active and self.smoothScrollClock then self.smoothScrollClock:Disconnect();self.smoothScrollClock=nil end
+  if not next(active) then stopClock(self) end
  end
  local function wake(ui)
   if not ui.smoothScrollClock and not ui.unloaded then
-   ui.smoothScrollClock=RunService.Heartbeat:Connect(function(dt) ui:_stepSmoothScroll(dt) end)
+   ui.smoothScrollClock=RunService.RenderStepped:Connect(function(dt) ui:_stepSmoothScroll(dt) end)
   end
  end
  function NExisUI:GetSmoothScrollOptions() return copyDict(scrollOpts(self)) end
@@ -10068,80 +10305,60 @@ do
   patch=patch or {};local cfg=scrollOpts(self)
   if patch.Enabled~=nil then cfg.Enabled=patch.Enabled==true end
   cfg.Response=bounded(patch.Response,cfg.Response,3,40)
-  cfg.WheelWindow=bounded(patch.WheelWindow,cfg.WheelWindow,.04,.25)
+  -- WheelWindow is a deprecated no-op. Native wheel ownership is intentional.
   if not cfg.Enabled then
-   for s,state in pairs(self.smoothScrolls or {}) do if state.target and s.Parent then writeScroll(s,state,clampScroll(s,state.target)) end;state.target=nil;state.wheelAt=nil;state.external=nil end
-   if self.smoothScrollClock then self.smoothScrollClock:Disconnect();self.smoothScrollClock=nil end
+   for s,state in pairs(self.smoothScrollActive or {}) do
+    if s.Parent and same(s.CanvasPosition,state.rendered) then writeScroll(s,state,clampScroll(s,state.target)) end
+   end
+   cancelAll(self)
   end
   return self:GetSmoothScrollOptions()
  end
  function NExisUI:SetSmoothScroll(enabled) return self:SetSmoothScrollOptions({Enabled=enabled}) end
  function NExisUI:ScrollTo(scroll,position,animate)
-  local state=self.smoothScrolls and self.smoothScrolls[scroll]
-  if not state or not scroll.Parent or typeof(position)~="Vector2" or not finite(position.X,nil) or not finite(position.Y,nil) then return false end
-  state.wheelAt=nil;state.external=nil
-  local target=clampScroll(scroll,position)
-  if animate~=false and scrollOpts(self).Enabled and shown(scroll) then state.target=target;wake(self)
-  else state.target=nil;writeScroll(scroll,state,target) end
+  if self.unloaded or not self.smoothScrolls or not self.smoothScrolls[scroll] or not scroll.Parent or not scroll:IsDescendantOf(self.root)
+   or typeof(position)~="Vector2" or not finite(position.X,nil) or not finite(position.Y,nil) then return false end
+  local cfg=scrollOpts(self);local target=clampScroll(scroll,position)
+  -- Explicit programmatic requests may cancel existing inertia just once.
+  pcall(function() scroll:ResetScrollVelocity() end)
+  local current=scroll.CanvasPosition
+  local state={origin=current,rendered=current,target=target,elapsed=0,duration=math.clamp(3/cfg.Response,.075,.35)}
+  if animate~=false and cfg.Enabled and shown(scroll) and scroll.ScrollingEnabled~=false and not same(current,target) then
+   self.smoothScrollActive[scroll]=state;wake(self)
+  else
+   stopScroll(self,scroll);writeScroll(scroll,state,target)
+  end
   return true
  end
- local function cancelScroll(state,s)
-  state.target=nil;state.wheelAt=nil;state.external=nil;state.rendered=s.CanvasPosition
+ function NExisUI:ScrollBy(scroll,delta,animate)
+  if not scroll or typeof(delta)~="Vector2" or not self.smoothScrolls or not self.smoothScrolls[scroll] then return false end
+  local active=self.smoothScrollActive and self.smoothScrollActive[scroll]
+  -- Repeated relative requests accumulate against the pending goal.
+  local base=active and same(scroll.CanvasPosition,active.rendered) and active.target or scroll.CanvasPosition
+  return self:ScrollTo(scroll,base+delta,animate)
+ end
+ function NExisUI:CancelSmoothScroll(scroll)
+  if scroll then stopScroll(self,scroll) else cancelAll(self) end
  end
  function NExisUI:_registerSmoothScroll(scroll)
   if not self.smoothScrolls then
-   self.smoothScrolls={}
+   self.smoothScrolls={};self.smoothScrollActive={}
+   -- Manual interaction always takes priority. Input events only cancel an
+   -- explicit animation; they never write CanvasPosition or sink wheel input.
    self:_connect(UIS.InputChanged,function(input)
-    if input.UserInputType~=Enum.UserInputType.MouseWheel or not scrollOpts(self).Enabled then return end
-    local hit
-    local objects=safe(function()
-     local p=UIS:GetMouseLocation()
-     return self.gui.Parent:GetGuiObjectsAtPosition(p.X,p.Y)
-    end)
-    if type(objects)=="table" then
-     for _,obj in ipairs(objects) do
-      local p=obj
-      while p and p~=self.gui do
-       if self.smoothScrolls[p] and shown(p) and p.ScrollingEnabled~=false then hit=p;break end
-       p=p.Parent
-      end
-      if hit then break end
-     end
-    end
-    if not hit then
-    for s,state in pairs(self.smoothScrolls) do
-     if state.hover and shown(s) and s.ScrollingEnabled~=false and (not hit or s:IsDescendantOf(hit)) then hit=s end
-    end
-    end
-    if not hit then return end
-    -- Native scrolling stays authoritative; only its wheel displacement is eased.
-    local state=self.smoothScrolls[hit];local now=os.clock();state.wheelAt=now;state.hover=true
-    local e=state.external;state.external=nil
-    if e and now-e.at<=.045 and same(hit.CanvasPosition,e.after) then
-     local target=clampScroll(hit,(e.goal or e.before)+(e.after-e.before))
-     writeScroll(hit,state,e.before);state.target=target;wake(self)
-    end
+    if input.UserInputType==Enum.UserInputType.MouseWheel then cancelAll(self) end
    end)
    self:_connect(UIS.InputBegan,function(input)
-    if starts(input) then for s,state in pairs(self.smoothScrolls) do if state.hover or input.UserInputType==Enum.UserInputType.Touch then cancelScroll(state,s) end end end
+    if starts(input) or input.UserInputType==Enum.UserInputType.Gamepad1 then cancelAll(self) end
    end)
   end
   if self.smoothScrolls[scroll] then return scroll end
-  local state={rendered=scroll.CanvasPosition,hover=false};self.smoothScrolls[scroll]=state
-  scroll.MouseEnter:Connect(function() state.hover=true end)
-  scroll.MouseLeave:Connect(function() state.hover=false;state.wheelAt=nil;state.external=nil end)
-  scroll.InputBegan:Connect(function(input) if starts(input) then cancelScroll(state,scroll) end end)
-  scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-   local p=scroll.CanvasPosition;if state.writing or same(p,state.rendered) then return end
-   local before=state.rendered or p;local goal=state.target;local now=os.clock()
-   if scrollOpts(self).Enabled and state.hover and state.wheelAt and now-state.wheelAt<=scrollOpts(self).WheelWindow and scroll.ScrollingEnabled~=false then
-    state.target=clampScroll(scroll,(goal or before)+(p-before));writeScroll(scroll,state,before);wake(self)
-   else
-    state.external=state.hover and {before=before,after=p,goal=goal,at=now} or nil
-    state.target=nil;state.rendered=p
-   end
+  self.smoothScrolls[scroll]=true
+  scroll.InputBegan:Connect(function(input) if starts(input) then stopScroll(self,scroll) end end)
+  scroll.Destroying:Connect(function()
+   if self.smoothScrolls then self.smoothScrolls[scroll]=nil end
+   stopScroll(self,scroll)
   end)
-  scroll.Destroying:Connect(function() if self.smoothScrolls then self.smoothScrolls[scroll]=nil end end)
   return scroll
  end
  local oldScroll=NExisUI._scroll
@@ -10159,7 +10376,8 @@ do
  end
  local oldCleanup=NExisUI._cleanup
  function NExisUI:_cleanup()
-  if self.smoothScrollClock then self.smoothScrollClock:Disconnect();self.smoothScrollClock=nil end
+  cancelAll(self)
+  if self.smoothScrolls then table.clear(self.smoothScrolls) end
   return oldCleanup(self)
  end
 
@@ -10190,6 +10408,12 @@ do
      entry.name=ui:_text(b,"",{Position=offset(52,4),Size=size(-59,23),Font=Enum.Font.BuilderSansMedium})
      entry.username=ui:_text(b,"",{Position=offset(52,26),Size=size(-59,18),TextSize=12},"muted")
     end
+    local width=math.max(0,entry.button.Parent.AbsoluteSize.X*entry.button.Size.X.Scale+entry.button.Size.X.Offset)
+    local picture=math.min(40,math.floor(width*.35),math.max(0,width-5))
+    entry.avatar.Position=offset(math.min(5,width),math.floor((50-picture)/2));entry.avatar.Size=offset(picture,picture)
+    local left=math.min(width,picture+12);local textWidth=math.max(0,width-left-5)
+    entry.name.Position=offset(left,4);entry.name.Size=offset(textWidth,23)
+    entry.username.Position=offset(left,26);entry.username.Size=offset(textWidth,18)
     entry.avatar.Image=avatar(r.Id);entry.name.Text=display(r.DisplayName);entry.username.Text="@"..display(r.Username)
    end})
  end
@@ -10415,6 +10639,734 @@ NExisUI.VERSION="3.9.1"
 do
  local caps=NExisUI.GetCapabilities
  function NExisUI:GetCapabilities() local c=caps(self);c.CompactDockHandles=true;return c end
+end
+
+NExisUI.VERSION="3.9.3"
+-- v3.9.4: safe layout containment and expanded visual audit.
+do
+ NExisUI.VERSION="3.9.4"
+ local function fitRect(obj,w,h,force)
+  if not obj or not obj.Parent or (obj.Visible==false and not force) then return end
+  local p,z=obj.Position,obj.Size;local a=obj.AnchorPoint or Vector2.new(0,0)
+  local ow=w*z.X.Scale+z.X.Offset;local oh=h*z.Y.Scale+z.Y.Offset
+  local x=w*p.X.Scale+p.X.Offset-ow*a.X;local y=h*p.Y.Scale+p.Y.Offset-oh*a.Y
+  local nw=math.clamp(ow,0,math.max(0,w));local nh=math.clamp(oh,0,math.max(0,h))
+  local nx=math.clamp(x,0,math.max(0,w-nw));local ny=math.clamp(y,0,math.max(0,h-nh))
+  if ow~=nw or oh~=nh then obj.Size=offset(nw,nh) end
+  if nx~=x or ny~=y or ow~=nw or oh~=nh then obj.Position=offset(nx+nw*a.X,ny+nh*a.Y) end
+ end
+ local chrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome(...)
+  local result=chrome(self,...)
+  if self.unloaded or not self.main or not self.pinnedList then return result end
+  local w,h=self.main.AbsoluteSize.X,self.main.AbsoluteSize.Y
+  if w<=1 or h<=1 then return result end
+  local bar=self.titleBar.Parent
+  for _,obj in ipairs({bar,self.status.Parent,self.tabList,self.pinnedList,self.workspace,self.navigationOverflow,self.pinnedOverflow}) do fitRect(obj,w,h) end
+  local menu=self.globalMenuBar and self.globalMenuBar.Parent;fitRect(menu,w,h)
+  local bw=math.max(0,w*bar.Size.X.Scale+bar.Size.X.Offset)
+  local bh=math.max(0,h*bar.Size.Y.Scale+bar.Size.Y.Offset)
+  bar.ClipsDescendants=true
+  -- Preserve close/minimize first; secondary actions disappear before title overlaps.
+  local controls={{self.closeButton},{self.maximizeButton},{self.hideButton},{self.lockButton},{self.priorityButton}}
+  local used=math.min(2,bw);local y=self.appearance.header=="Profile" and 20 or 4
+  for _,item in ipairs(controls) do
+   local b=item[1]
+   local available=math.max(0,bw-used)
+   local show=available>=24 and bh-y>=20
+   if b then
+    b.Visible=show;b.Selectable=show;b.ClipsDescendants=true
+    if show then
+     local width=math.min(32,available);used=used+width
+     b.Position=UDim2.new(1,-used,0,y);b.Size=offset(width,math.min(30,bh-y));used=math.min(bw,used+2)
+    end
+   end
+  end
+  local titleWidth=math.max(0,bw-used)
+  local titleX=self.titleBar.Position.X.Offset
+  if titleX>0 and titleWidth<titleX+48 then
+   if self.profileIcon then self.profileIcon.Visible=false end
+   self.titleBar.Position=offset(0,self.titleBar.Position.Y.Offset);titleX=0
+  end
+  self.titleBar.Size=UDim2.new(1,-math.min(bw,used+titleX),0,math.min(self.appearance.header=="Profile" and 32 or 38,bh))
+  self.titleBar.ClipsDescendants=true
+  if self.profileSubtitle then self.profileSubtitle.Size=UDim2.new(1,-math.min(bw,used+titleX+10),0,18);self.profileSubtitle.Position=offset(math.min(bw,titleX+10),42);fitRect(self.profileSubtitle,bw,bh) end
+  if self.status.Parent then self.status.Parent.ClipsDescendants=true end
+  if self.toasts then self.toasts.ClipsDescendants=true end
+  return result
+ end
+ local new=NExisUI.new
+ function NExisUI.new(options)
+  local ui=new(options)
+  -- Detached docks remain root-level by design; the viewport boundary protects them.
+  local function screenFit()
+   if ui.unloaded then return end
+   local v=ui.root.AbsoluteSize
+   ui.toasts.Size=offset(math.min(310,v.X*.85),math.min(180,math.max(0,v.Y-12)))
+   ui.toasts.Position=UDim2.new(1,-math.min(12,v.X/4),1,-math.min(12,v.Y/4))
+   ui.restore.Size=offset(130,34);ui.restore.Position=UDim2.new(1,-12,0,12)
+   fitRect(ui.toasts,v.X,v.Y);fitRect(ui.restore,v.X,v.Y,true)
+  end
+  ui:_connect(ui.root:GetPropertyChangedSignal("AbsoluteSize"),screenFit);screenFit()
+  return ui
+ end
+ local audit=NExisUI.AuditVisuals
+ function NExisUI:AuditVisuals(options)
+  options=options or {};local report=audit(self,options)
+  local limit=math.floor(bounded(options.MaxIssues,200,1,2000))
+  local function issue(code,obj,message)
+   report.Counts[code]=(report.Counts[code] or 0)+1
+   if #report.Issues<limit then table.insert(report.Issues,{Code=code,Object=obj,Message=message}) end
+  end
+  local function containsRect(parent,obj)
+   local p,q=parent.AbsolutePosition,parent.AbsoluteSize
+   local a,b=obj.AbsolutePosition,obj.AbsoluteSize
+   return a.X>=p.X-1 and a.Y>=p.Y-1 and a.X+b.X<=p.X+q.X+1 and a.Y+b.Y<=p.Y+q.Y+1
+  end
+  for _,obj in ipairs(self.root:GetDescendants()) do
+   if obj:IsA("GuiObject") and obj.Visible~=false and obj.AbsoluteSize.X>0 and obj.AbsoluteSize.Y>0 then
+    local visible=true;local cur=obj.Parent
+    while cur and cur~=self.root do
+     if cur:IsA("GuiObject") and cur.Visible==false then visible=false;break end
+     if cur:IsA("ScrollingFrame") then visible=false;break end -- scroll content may intentionally leave the viewport
+     cur=cur.Parent
+    end
+    if visible then
+     if not containsRect(self.root,obj) then issue("ViewportOverflow",obj,"Visible geometry extends outside the root viewport") end
+     local parent=obj.Parent
+     local ancestor=parent and parent.Parent
+     while ancestor and ancestor~=self.root do
+      if ancestor:IsA("GuiObject") and ancestor.ClipsDescendants and not containsRect(ancestor,obj) then
+       if not (parent:IsA("GuiObject") and parent.ClipsDescendants and not containsRect(parent,obj)) then issue("AncestorOverflow",obj,"Visible geometry extends beyond an ancestor clipping boundary") end
+       break
+      end
+      ancestor=ancestor.Parent
+     end
+     if parent and parent:IsA("GuiObject") and parent.ClipsDescendants then
+      local corner=parent:FindFirstChildOfClass("UICorner")
+      if corner and corner.CornerRadius and obj.BackgroundTransparency<1 then
+       local p,q=parent.AbsolutePosition,parent.AbsoluteSize
+       local a,b=obj.AbsolutePosition,obj.AbsoluteSize
+       local r=math.min(math.min(q.X,q.Y)/2,corner.CornerRadius.Offset+corner.CornerRadius.Scale*math.min(q.X,q.Y))
+       if r>0 and containsRect(parent,obj) and obj~=self.main then
+        local function outside(x,y)
+         local dx=math.max(r-(x-p.X),0,x-(p.X+q.X-r))
+         local dy=math.max(r-(y-p.Y),0,y-(p.Y+q.Y-r))
+         return dx*dx+dy*dy>(r+1)^2
+        end
+        if outside(a.X,a.Y) or outside(a.X+b.X,a.Y) or outside(a.X,a.Y+b.Y) or outside(a.X+b.X,a.Y+b.Y) then
+         issue("RoundedCornerCandidate",obj,"Rectangular bounds enter a rounded corner; inspect actual shape")
+        end
+       end
+      end
+     end
+    end
+   end
+  end
+  return report
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.SafeContainment=true;return c end
+end
+
+-- v3.10.0 local profiles: no remote transport, no arbitrary code evaluation.
+do
+ NExisUI.VERSION="3.12.0"
+ local Http=game:GetService("HttpService")
+ local MAX_BYTES=512*1024
+ local shared={tag="NExisUI-ownership-v1",windows={},profiles={},memory={}}
+ if globalRegistry then
+  local ok,existing=pcall(function() return rawget(globalRegistry,"__NExisUI_Ownership") end)
+  if ok and type(existing)=="table" and existing.tag==shared.tag and type(existing.windows)=="table" and type(existing.profiles)=="table" and type(existing.memory)=="table" then
+   shared=existing
+  elseif ok and existing==nil then pcall(function() globalRegistry.__NExisUI_Ownership=shared end) end
+ end
+ local memory=shared.memory
+ local folder="NExisUIProfiles"
+ local caps=Runtime.Capabilities()
+ local function goodName(v)
+  return type(v)=="string" and #v>=1 and #v<=80 and v:match("^[%w_-]+$")~=nil
+ end
+ local function number(v)
+  assert(type(v)=="number" and v==v and math.abs(v)<math.huge,"Invalid number")
+  return v
+ end
+ local function codec(value,decode,depth,budget,seen,tolerant)
+  depth=depth or 0;budget=budget or {n=0};seen=seen or {}
+  budget.n=budget.n+1
+  assert(depth<=32 and budget.n<=24000,"Configuration too complex")
+  local kind=typeof(value)
+  if value==nil or kind=="boolean" or kind=="string" then return value end
+  if kind=="number" then return number(value) end
+  if decode then
+   assert(type(value)=="table","Invalid encoded value")
+   local tag=value.t;local v=value.v
+   if tag=="Color3" then return Color3.new(number(v[1]),number(v[2]),number(v[3]))
+   elseif tag=="Vector2" then return Vector2.new(number(v[1]),number(v[2]))
+   elseif tag=="UDim2" then return UDim2.new(number(v[1]),number(v[2]),number(v[3]),number(v[4]))
+   elseif tag=="UDim" then return UDim.new(number(v[1]),number(v[2]))
+   elseif tag=="EnumItem" then
+    assert(type(v)=="table" and type(v[1])=="string" and type(v[2])=="string","Invalid enum")
+    local item=Enum[v[1]][v[2]];assert(typeof(item)=="EnumItem","Unknown enum item");return item
+   elseif tag=="Table" then
+    assert(type(v)=="table","Invalid table")
+    local out,keys={},{}
+    for _,pair in ipairs(v) do
+     budget.entries=(budget.entries or 0)+1
+     assert(budget.entries<=24000 and budget.n<=24000,"Configuration too complex")
+     local valid=type(pair)=="table" and (type(pair[1])=="string" or (type(pair[1])=="number" and finite(pair[1],nil)~=nil))
+     if valid and not keys[pair[1]] then
+      keys[pair[1]]=true
+      if tolerant then
+       local ok,decoded=pcall(codec,pair[2],true,depth+1,budget,seen,tolerant)
+       if ok then out[pair[1]]=decoded else tolerant.skipped=tolerant.skipped+1;tolerant.invalid[out]=true end
+      else out[pair[1]]=codec(pair[2],true,depth+1,budget,seen) end
+     elseif tolerant then tolerant.skipped=tolerant.skipped+1;tolerant.invalid[out]=true
+     else error("Invalid or duplicate key") end
+    end
+    return out
+   end
+   error("Unknown configuration type")
+  end
+  if kind=="Color3" then return {t=kind,v={number(value.R),number(value.G),number(value.B)}} end
+  if kind=="Vector2" then return {t=kind,v={number(value.X),number(value.Y)}} end
+  if kind=="UDim2" then return {t=kind,v={number(value.X.Scale),number(value.X.Offset),number(value.Y.Scale),number(value.Y.Offset)}} end
+  if kind=="UDim" then return {t=kind,v={number(value.Scale),number(value.Offset)}} end
+  if kind=="EnumItem" then return {t=kind,v={tostring(value.EnumType):match("^Enum%.(.+)$"),value.Name}} end
+  assert(kind=="table","Unsupported value: "..kind)
+  assert(not seen[value],"Cyclic configuration")
+  seen[value]=true
+  local keys={}
+  for k in pairs(value) do
+   assert(type(k)=="string" or type(k)=="number","Unsupported table key")
+   if type(k)=="number" then number(k) end
+   table.insert(keys,k)
+  end
+  table.sort(keys,function(a,b) if type(a)~=type(b) then return type(a)<type(b) end;if type(a)=="number" then return a<b end;return a<b end)
+  local entries={}
+  for _,k in ipairs(keys) do entries[#entries+1]={k,codec(value[k],false,depth+1,budget,seen)} end
+  seen[value]=nil
+  return {t="Table",v=entries}
+ end
+ local function encode(data)
+  local ok,result=pcall(function()
+   local json=Http:JSONEncode({Schema=1,Data=codec(data)})
+   assert(#json<=MAX_BYTES,"Profile exceeds 512 KiB")
+   return json
+  end)
+  if ok then return result end;return nil,tostring(result)
+ end
+ local function decode(json,tolerant)
+  if type(json)~="string" or #json>MAX_BYTES then return nil,"Invalid profile size" end
+  local ok,result=pcall(function()
+   local raw=Http:JSONDecode(json);assert(type(raw)=="table" and raw.Schema==1,"Unsupported profile schema")
+   local budget={n=0};local data=codec(raw.Data,true,0,budget,{},tolerant)
+   assert(budget.n<=24000 and (budget.entries or 0)<=24000,"Configuration too complex")
+   return data
+  end)
+  if ok then return result end;return nil,tostring(result)
+ end
+ NExisUI.EncodeConfig=encode
+ NExisUI.DecodeConfig=function(json) return decode(json) end
+ function NExisUI.GetEnvironmentCapabilities() return Runtime.Capabilities() end
+ function NExisUI:GetRuntimeStatus()
+  return {Capabilities=Runtime.Capabilities(),GuiProtectionApplied=self.guiProtected==true,Storage=self:GetStorageStatus()}
+ end
+ function NExisUI:CopyToClipboard(text)
+  if type(text)~="string" then return false,"Expected text" end
+  local ok,result=safeCall(runtimeFunctions.clipboard,text)
+  if not ok or result==false then return false,"Clipboard unavailable or denied" end
+  return true
+ end
+ -- Only safe output characters reach the host filesystem. Simple existing names keep their path.
+ local function namespace(v)
+  if type(v)~="string" or #v==0 or #v>4096 then return nil,"Invalid namespace" end
+  if v:find("..",1,true) then return nil,"Namespace traversal is not allowed" end
+  if goodName(v) then return "n_"..v,v end
+  local clean=v:gsub("[^A-Za-z0-9_-]",""):sub(1,64)
+  if clean=="" then clean="default" end
+  local hash=5381
+  for i=1,#v do hash=(hash*33+v:byte(i))%4294967296 end
+  clean=clean.."_"..string.format("%08x",hash)
+  return "n_"..clean,clean
+ end
+ local function ownerKey(s,p) return string.lower(s.namespace..":"..p) end
+ local function claim(s,p)
+  local key=ownerKey(s,p);local owner=shared.profiles[key]
+  if owner and owner~=s then return false,"Profile is already in use" end
+  shared.profiles[key]=s
+  return true
+ end
+ local function release(s,p)
+  local key=ownerKey(s,p)
+  if shared.profiles[key]==s then shared.profiles[key]=nil end
+ end
+ local function switch(s,p)
+  if s.profile~=p then if ownerKey(s,s.profile)~=ownerKey(s,p) then release(s,s.profile) end;s.profile=p end
+  s.blocked=false
+ end
+ local function owns(s) return shared.profiles[ownerKey(s,s.profile)]==s end
+ local function finishOperation(s,p,success)
+  s.busy=false
+  if s.closed then release(s,p);release(s,s.profile)
+  elseif success then switch(s,p)
+  elseif ownerKey(s,p)~=ownerKey(s,s.profile) then release(s,p) end
+ end
+ local function path(s,p) return folder.."/"..s.namespace.."/"..p..".json" end
+ local function cache(s) memory[s.namespace]=memory[s.namespace] or {};return memory[s.namespace] end
+ local function diskReady(s)
+  if s.memoryOnly or not caps.FileStorage then return false end
+  local function ensure(p)
+   local ok,exists=safeCall(runtimeFunctions.isfolder,p)
+   if ok and exists then return true end
+   local created,value=safeCall(runtimeFunctions.mkdir,p)
+   if created and value~=false then return true end
+   local a,b=safeCall(runtimeFunctions.isfolder,p);if a and b==true then return true end
+   local listed,items=safeCall(runtimeFunctions.list,p);return listed and type(items)=="table"
+  end
+  if s.diskReady~=nil then return s.diskReady end
+  s.diskReady=ensure(folder) and ensure(folder.."/"..s.namespace)
+  if not s.diskReady then s.error="Could not initialize file storage" end
+  return s.diskReady
+ end
+ local function read(s,p)
+  local cached=cache(s)[p]
+  if cached then return cached,"Memory" end
+  if diskReady(s) then
+   local ok,exists=safeCall(runtimeFunctions.exists,path(s,p))
+   if not ok then s.error="Storage unavailable";return nil,s.error end
+   if exists then
+    local success,json=safeCall(runtimeFunctions.read,path(s,p))
+    if success and type(json)=="string" then return json,"File" end
+    s.error="Read failed";return nil,s.error
+   end
+  end
+  return nil,"Profile not found"
+ end
+ local function write(s,p,json)
+  if s.memoryOnly or not caps.FileStorage then s.error=nil end
+  if diskReady(s) then
+   local ok,result=safeCall(runtimeFunctions.write,path(s,p),json)
+   if ok and result~=false then cache(s)[p]=nil;s.error=nil;return true,"File" end
+   s.error="File write failed: "..tostring(result)
+  end
+  cache(s)[p]=json;return true,"Memory"
+ end
+ local function register(ui,panel,key,control,kind)
+  ui.configBindings=ui.configBindings or {}
+  local adapter={panel=panel,target=control,kind=kind}
+  if kind=="Input" then
+   adapter.get=function() return {Value=control.Text} end
+   adapter.set=function(v) control.Text=tostring(v.Value or "") end
+  elseif kind=="RangeSlider" then
+   adapter.get=function() local a,b=control:Get();return {Value=a,High=b} end
+   adapter.set=function(v,silent) control:Set(v.Value,v.High,silent) end
+  elseif kind=="ColorPicker" then
+   adapter.get=function() local v,t=control:Get();return {Value=v,Alpha=t} end
+   adapter.set=function(v,silent) control:Set(v.Value,true);if v.Alpha~=nil then control:SetTransparency(v.Alpha,silent) else control:Set(v.Value,silent) end end
+  else
+   if type(control)~="table" or type(control.Get)~="function" or type(control.Set)~="function" then return end
+   adapter.get=function() return {Value=control:Get()} end
+   adapter.set=function(v,silent) control:Set(v.Value,silent) end
+  end
+  ui.configBindings[key]=adapter
+ end
+ -- Stable automatic IDs: creation-time tab, panel, control kind, label, occurrence.
+ -- Text inputs are opt-in because they may contain passwords or other sensitive data.
+ for _,kind in ipairs({"Toggle","Slider","Dropdown","Checkbox","ComboBox","MultiSelect","RadioGroup","SegmentedControl","Keybind","InputNumber","DragNumber","RangeSlider","ColorPicker","ListBox"}) do
+  local previous=Panel[kind]
+  Panel[kind]=function(self,label,...)
+   local c=previous(self,label,...)
+   if self.configSuppress then return c end
+   self.configOccurrences=self.configOccurrences or {}
+   local base=kind..":"..tostring(label)
+   local n=(self.configOccurrences[base] or 0)+1;self.configOccurrences[base]=n
+   local tab,id=tostring(self.tab.name),tostring(self.id)
+   local key="auto:"..#tab..":"..tab..#id..":"..id..#base..":"..base..":"..n
+   register(self.ui,self,key,c,kind)
+   return c
+  end
+ end
+ -- Appearance and motion settings are already serialized by GetLayout. Do not
+ -- register their generated controls twice (their callbacks could override the layout).
+ for _,kind in ipairs({"AppearanceControls","MotionControls"}) do
+  local previous=Panel[kind]
+  if previous then
+   Panel[kind]=function(self,...)
+    local prior=self.configSuppress;self.configSuppress=true
+    local result=table.pack(pcall(previous,self,...))
+    self.configSuppress=prior
+    if not result[1] then error(result[2]) end
+    return table.unpack(result,2,result.n)
+   end
+  end
+ end
+ function NExisUI:BindConfig(key,control,kind)
+  assert(type(key)=="string" and #key>0 and #key<=160,"Invalid configuration key")
+  assert(control~=nil,"Expected control")
+  local id="custom:"..key;local panel
+  local existing=self.configBindings and self.configBindings[id]
+  assert(not existing or existing.target==control,"Duplicate configuration key")
+  for k,b in pairs(self.configBindings or {}) do
+   if b.target==control then kind=kind or b.kind;panel=b.panel;self.configBindings[k]=nil end
+  end
+  if not kind and typeof(control)=="Instance" and control:IsA("TextBox") then kind="Input" end
+  assert(kind=="Input" or (type(control)=="table" and type(control.Get)=="function" and type(control.Set)=="function"),"Expected configurable control")
+  register(self,panel,id,control,kind)
+  return control
+ end
+ function NExisUI:ExcludeConfig(control)
+  local removed=0
+  for k,b in pairs(self.configBindings or {}) do
+   if b.target==control then self.configBindings[k]=nil;removed=removed+1 end
+  end
+  -- No widget methods/callbacks are changed. The next snapshot omits these IDs.
+  if removed>0 and self.configStorage then self.configStorage.excludedDirty=true end
+  return removed>0,removed
+ end
+ function NExisUI:SetConfig(key,value)
+  if type(key)~="string" or #key==0 or #key>160 then return false,"Invalid key" end
+  local ok,encoded=pcall(codec,value)
+  if not ok then return false,tostring(encoded) end
+  self.configValues=self.configValues or {}
+  local restored,copy=pcall(codec,encoded,true)
+  if not restored then return false,tostring(copy) end
+  self.configValues[key]=copy
+  return true
+ end
+ function NExisUI:GetConfig(key,default)
+  local v=self.configValues and self.configValues[key]
+  if v==nil then return default end
+  return codec(codec(v),true)
+ end
+ local function snapshot(ui)
+  local data={Layout=ui:GetLayout(),Controls={},Values=ui.configValues or {},States={}}
+  for key,b in pairs(ui.configBindings or {}) do
+   if (not b.panel or not b.panel.destroyed) and (b.kind~="Input" or b.target.Parent) then
+    local ok,v=pcall(b.get)
+    if ok then data.Controls[key]=v end
+   end
+  end
+  for key,store in pairs(ui.namedStates or {}) do if not store.closed then data.States[key]=store:Snapshot() end end
+  return data
+ end
+ function NExisUI:ExportConfig()
+  local ok,data=pcall(snapshot,self);if not ok then return nil,tostring(data) end
+  return encode(data)
+ end
+ local function validControl(b,v,tolerance)
+  if type(v)~="table" then return false end
+  local value=v.Value;local kind=b.kind
+  if value==nil then
+   return kind=="ListBox" and next(v)==nil and not tolerance.invalid[v]
+  end
+  local t=typeof(value)
+  local function num(x) return type(x)=="number" and finite(x,nil)~=nil end
+  if kind=="Input" or kind=="ComboBox" then return t=="string" end
+  if kind=="Toggle" then return t=="boolean" end
+  if kind=="Checkbox" then return t=="boolean" or value=="mixed" end
+  if kind=="Slider" or kind=="InputNumber" or kind=="DragNumber" then return num(value) end
+  if kind=="RangeSlider" then return num(value) and num(v.High) end
+  if kind=="ColorPicker" then return t=="Color3" and (v.Alpha==nil or num(v.Alpha)) end
+  if kind=="Keybind" then return t=="EnumItem" and tostring(value.EnumType)=="Enum.KeyCode" end
+  if kind=="MultiSelect" then return type(value)=="table" and not tolerance.invalid[value] end
+  local ok,current=pcall(b.get)
+  return ok and (current.Value==nil or typeof(current.Value)==t)
+ end
+ function NExisUI:ImportConfig(json,options)
+  local tolerance={skipped=0,invalid={}}
+  local decoded,data,err=pcall(decode,json,tolerance)
+  if not decoded then return false,tostring(data) end
+  if type(data)~="table" then return false,err or "Invalid configuration structure" end
+  if type(data.Layout)~="table" and type(data.Controls)~="table" and type(data.Values)~="table" and type(data.States)~="table" then return false,"Invalid configuration structure" end
+  options=type(options)=="table" and options or {}
+  local s=self.configStorage
+  if s and s.loading then return false,"Import already in progress" end
+  if s then s.loading=true end
+  local ok,result,message=pcall(function()
+   local issues={}
+   if tolerance.skipped>0 then issues[#issues+1]=tostring(tolerance.skipped).." unsupported or invalid entries ignored" end
+   if data.Layout~=nil then
+    local checked,valid=pcall(NExisUI.ValidateLayout,data.Layout)
+    if type(data.Layout)=="table" and checked and valid then
+     local called,applied,why=pcall(self.ApplyLayout,self,data.Layout)
+     if not called or not applied then issues[#issues+1]="Layout: "..tostring(called and why or applied) end
+    else issues[#issues+1]="Invalid saved layout ignored" end
+   end
+   if type(data.Values)=="table" then
+    local values={}
+    for key,value in pairs(data.Values) do if type(key)=="string" and #key>0 and #key<=160 then values[key]=value end end
+    self.configValues=values
+   end
+   if type(data.States)=="table" then
+    for key,values in pairs(data.States) do
+     local store=self.namedStates and self.namedStates[key]
+     if store and type(values)=="table" then
+      local valid={}
+      for k,v in pairs(values) do
+       if type(k)=="string" and #k>0 and #k<=120 and (type(v)=="string" or type(v)=="boolean" or (type(v)=="number" and finite(v,nil)~=nil)) then valid[k]=v end
+      end
+      local success,why=pcall(store.Patch,store,valid)
+      if not success or why==false then issues[#issues+1]="State: "..tostring(key) end
+     end
+    end
+   end
+   if type(data.Controls)=="table" then
+    for key,v in pairs(data.Controls) do
+     local b=self.configBindings and self.configBindings[key]
+     if b and (not b.panel or not b.panel.destroyed) and (b.kind~="Input" or b.target.Parent) then
+      local checked,valid=pcall(validControl,b,v,tolerance)
+      if checked and valid then
+       local success,why=pcall(b.set,v,options.Silent==true)
+       if not success then issues[#issues+1]=key..": "..tostring(why) end
+      else issues[#issues+1]="Invalid control value ignored: "..tostring(key) end
+     end
+    end
+   end
+   return true,issues
+  end)
+  if s then s.loading=false end
+  if not ok then return false,tostring(result) end
+  return result,message
+ end
+ function NExisUI:ListProfiles()
+  local s=self.configStorage;if not s then return {} end
+  local names,filesSeen={},{}
+  for p in pairs(cache(s)) do names[p]=true end
+  if diskReady(s) then
+   local ok,files=safeCall(runtimeFunctions.list,folder.."/"..s.namespace)
+   if ok and type(files)=="table" then
+    for _,file in ipairs(files) do
+     if type(file)=="string" then local p=file:match("([^/\\]+)%.json$");if goodName(p) then names[p]=true;filesSeen[p]=true end end
+    end
+   else s.error="Could not list profile files" end
+  end
+  local out={};for p in pairs(names) do out[#out+1]=p end;table.sort(out);s.profileCount=#out;local count=0;for _ in pairs(filesSeen) do count=count+1 end;s.fileCount=count;return out
+ end
+ local function fail(s,message)
+  if s then s.error=tostring(message) end
+  return false,message
+ end
+ function NExisUI:Save(profile)
+  local s=self.configStorage
+  if not s or s.closed then return false,"EnablePersistence first" end
+  if s.busy or s.loading then return fail(s,"Storage operation already in progress") end
+  profile=profile or s.profile;if not goodName(profile) then return fail(s,"Invalid profile name") end
+  local locked,why=claim(s,profile);if not locked then return fail(s,why) end
+  s.busy=true
+  local called,success,storage=pcall(function()
+   local data=snapshot(self);local json,err=encode(data);if not json then return false,err end
+   local signature=fingerprint(codec(data))
+   local ok,mode=write(s,profile,json)
+   if ok and not s.closed then
+    s.backend=mode;s.armed=true;s.dirty=false;s.excludedDirty=false;s.elapsed=0;s.last=signature
+    if mode=="File" then s.error=nil end
+   end
+   return ok,mode
+  end)
+  finishOperation(s,profile,called and success==true)
+  if not called then return fail(s,success) end
+  if not success then return fail(s,storage) end
+  if not s.closed then self:ListProfiles() end
+  return true,storage
+ end
+ function NExisUI:Load(profile,options)
+  local s=self.configStorage
+  if not s or s.closed then return false,"EnablePersistence first" end
+  if s.busy or s.loading then return fail(s,"Storage operation already in progress") end
+  profile=profile or s.profile;if not goodName(profile) then return fail(s,"Invalid profile name") end
+  local locked,why=claim(s,profile);if not locked then return fail(s,why) end
+  s.busy=true
+  local called,success,result=pcall(function()
+   local json,source=read(s,profile);if not json then return false,source end
+   local ok,info=self:ImportConfig(json,options)
+   if ok and not s.closed then
+    s.backend=source;s.armed=true;s.dirty=false;s.elapsed=0;s.last=fingerprint(codec(snapshot(self)));s.error=nil
+   end
+   return ok,info
+  end)
+  finishOperation(s,profile,called and success==true)
+  if not called then return fail(s,success) end
+  if not success then return fail(s,result) end
+  if not s.closed then self:ListProfiles() end
+  return true,result
+ end
+ function NExisUI:_stepPersistence(dt)
+  local s=self.configStorage
+  if not s or s.closed or s.busy or not owns(s) or not s.auto or not s.armed or s.loading or self.unloaded then return end
+  s.poll=s.poll+dt
+  if s.poll<.35 then return end
+  local elapsed=s.poll;s.poll=0
+  local ok,current=pcall(function() return fingerprint(codec(snapshot(self))) end)
+  if not ok then s.error=tostring(current);return end
+  if current~=s.last or s.excludedDirty then
+   if current~=s.observed then s.elapsed=0;s.observed=current;s.dirty=true else s.elapsed=s.elapsed+elapsed end
+   if s.elapsed>=s.debounce then local saved,err=self:Save();if not saved then s.error=err;s.elapsed=0 end end
+  else s.dirty=false;s.elapsed=0;s.observed=current end
+ end
+ function NExisUI:EnablePersistence(options)
+  options=type(options)=="table" and options or {}
+  local prior=self.configStorage
+  local profile=options.Profile or "default";if not goodName(profile) then self.configInitError="Invalid profile name";return fail(prior,self.configInitError) end
+  local ns,label=namespace(options.Namespace or self.name)
+  if not ns then self.configInitError=label;return fail(prior,label) end
+  self.configInitError=nil
+  if prior and (prior.busy or prior.loading) then return fail(prior,"Storage operation already in progress") end
+  if self.unloaded then return false,"UI unloaded" end
+  if prior then
+   if prior.connection then prior.connection:Disconnect();prior.connection=nil end
+   release(prior,prior.profile);prior.closed=true
+  end
+  local s={namespace=ns,namespaceLabel=label,profile=profile,memoryOnly=options.MemoryOnly==true,auto=options.AutoSave~=false,
+   debounce=bounded(options.Debounce,1,.25,60),poll=0,elapsed=0,armed=false,backend="Memory",fileCount=0}
+  self.configStorage=s
+  local locked,why=claim(s,profile)
+  s.busy=true
+  if not locked then s.error=why;s.blocked=true end
+  local existing,source
+  if locked then existing,source=read(s,profile) end
+  s.armed=locked and (options.StartFresh==true or (existing==nil and source=="Profile not found"))
+  s.backend=diskReady(s) and "File" or "Memory"
+  if s.armed then
+   local ok,signature=pcall(function() return fingerprint(codec(snapshot(self))) end)
+   if ok then s.last=signature else s.armed=false;s.error=tostring(signature) end
+  end
+  self:ListProfiles()
+  s.busy=false
+  if s.closed or self.unloaded then release(s,profile);return false,"UI unloaded" end
+  if not locked then s.error=why end
+  s.connection=RunService.Heartbeat:Connect(function(dt) self:_stepPersistence(dt) end)
+  return self
+ end
+ function NExisUI:GetStorageStatus()
+  local s=self.configStorage
+  if not s then return {Enabled=false,available=false,mode="memory",namespace="",fileCount=0,lastError=self.configInitError or ""} end
+  return {Enabled=not s.closed,Backend=s.backend,Profile=s.profile,AutoSave=s.auto,AwaitingLoad=not s.armed,Dirty=s.dirty==true,Error=s.error,
+   available=not s.closed and owns(s),mode=string.lower(s.backend),namespace=s.namespaceLabel,fileCount=s.fileCount or 0,profileCount=s.profileCount or 0,lastError=s.error or "",blocked=not owns(s)}
+ end
+ function NExisUI:SetAutoSave(enabled)
+  local s=self.configStorage
+  if not s or s.closed then return false end
+  s.auto=enabled==true;return true
+ end
+ function NExisUI:CopyConfig()
+  local json,err=self:ExportConfig();if not json then return false,err end
+  return self:CopyToClipboard(json)
+ end
+ local oldNew=NExisUI.new
+ function NExisUI.new(options)
+  options=options or {}
+  local name=tostring(options.name or "NExisUI")
+  local previous=shared.windows[name]
+  if previous then
+   if previous.constructing then error("Window is already being created") end
+   if not previous.unloaded then
+    local ok=pcall(previous.Unload,previous)
+    if not ok or not previous.unloaded then error("Existing window could not be unloaded") end
+   end
+  end
+  local token={constructing=true};shared.windows[name]=token
+  local ok,ui=pcall(oldNew,options)
+  if not ok then if shared.windows[name]==token then shared.windows[name]=nil end;error(ui) end
+  if not ui.unloaded then shared.windows[name]=ui;ui.configWindowKey=name
+  elseif shared.windows[name]==token then shared.windows[name]=nil end
+  if not ui.unloaded and options.persistence then
+   local enabled,why=ui:EnablePersistence(type(options.persistence)=="table" and options.persistence or {})
+   if enabled==false then ui.configInitError=why end
+  end
+  if not ui.unloaded and options.latestVersion~=nil then ui:CheckVersion(options.latestVersion) end
+  return ui
+ end
+ local oldCleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  local s=self.configStorage
+  if s and not s.closed then
+   if s.connection then s.connection:Disconnect();s.connection=nil end
+   -- Flush only the current owner. A conflicting window must never write here.
+   if owns(s) and not s.busy and not s.loading and s.auto and s.armed and not self.unloaded then
+    local ok,current=pcall(function() return fingerprint(codec(snapshot(self))) end)
+    if ok and (current~=s.last or s.excludedDirty) then pcall(self.Save,self) end
+   end
+   s.closed=true
+   if not s.busy then release(s,s.profile) end
+  end
+  if self.configWindowKey and shared.windows[self.configWindowKey]==self then shared.windows[self.configWindowKey]=nil end
+  local r=oldCleanup(self)
+  self.configBindings={};return r
+ end
+ local oldPanelDestroy=Panel.Destroy
+ function Panel:Destroy()
+  for key,b in pairs(self.ui.configBindings or {}) do if b.panel==self then self.ui.configBindings[key]=nil end end
+  return oldPanelDestroy(self)
+ end
+ local oldCaps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities()
+  local c=oldCaps(self);c.LocalProfiles=true;c.persistentStorage=caps.FileStorage;c.MemoryProfiles=true;c.Clipboard=caps.Clipboard;c.RuntimeCapabilities=true;return c
+ end
+ local function version(s)
+  if type(s)~="string" or #s>128 then return nil end
+  local a,b,c,tail=s:match("^v?(%d+)%.(%d+)%.(%d+)(.*)$")
+  if not a then return nil end
+  local function numericId(v) return v:match("^%d+$")~=nil end
+  local function validNumeric(v) return #v<=15 and (#v==1 or v:sub(1,1)~="0") end
+  if not validNumeric(a) or not validNumeric(b) or not validNumeric(c) then return nil end
+  local pre,build
+  if tail:sub(1,1)=="-" then
+   local suffix=tail:sub(2);local plus=suffix:find("+",1,true)
+   if plus then pre=suffix:sub(1,plus-1);build=suffix:sub(plus+1) else pre=suffix end
+  elseif tail:sub(1,1)=="+" then build=tail:sub(2)
+  elseif tail~="" then return nil end
+  local function identifiers(v,strict)
+   if v==nil then return {} end
+   if v=="" or v:sub(1,1)=="." or v:sub(-1)=="." or v:find("..",1,true) or v:find("[^A-Za-z0-9.-]") then return nil end
+   local result={}
+   for id in v:gmatch("[^.]+") do
+    if strict and numericId(id) and #id>1 and id:sub(1,1)=="0" then return nil end
+    result[#result+1]=id
+   end
+   return result
+  end
+  local ids=identifiers(pre,true)
+  if not ids or not identifiers(build,false) then return nil end
+  return {tonumber(a),tonumber(b),tonumber(c),pre=ids}
+ end
+ local function newer(a,b)
+  for i=1,3 do if b[i]~=a[i] then return b[i]>a[i] end end
+  if #a.pre==0 then return false end
+  if #b.pre==0 then return true end
+  for i=1,math.min(#a.pre,#b.pre) do
+   local x,y=a.pre[i],b.pre[i]
+   if x~=y then
+    local xn,yn=x:match("^%d+$")~=nil,y:match("^%d+$")~=nil
+    if xn~=yn then return not yn end
+    if xn and #x~=#y then return #y>#x end
+    return y>x
+   end
+  end
+  return #b.pre>#a.pre
+ end
+ function NExisUI:CheckVersionInfo(latest,notify)
+  if type(latest)=="function" then local ok,v=pcall(latest);if not ok then return false,tostring(v) end;latest=v end
+  local a,b=version(NExisUI.VERSION),version(latest)
+  if not a or not b then return false,"Invalid version" end
+  local available=newer(a,b)
+  if available and notify~=false and self.Notify then self:Notify("NExisUI update available: "..latest) end
+  return true,{Current=NExisUI.VERSION,Latest=latest,Available=available}
+ end
+ function NExisUI:CheckVersion(latest,notify)
+  local ok,info=self:CheckVersionInfo(latest,notify)
+  if not ok then return false,info end
+  return info.Available,info.Latest
+ end
+end
+-- Publish only in the optional execution environment's registry. Do not overwrite unrelated globals.
+NExisUI.__NExisUIRuntime=true
+if globalRegistry then
+ local existing=rawget(globalRegistry,"NExisUI")
+ if type(existing)=="table" and existing.__NExisUIRuntime and existing.VERSION==NExisUI.VERSION then return existing end
+ if existing==nil or (type(existing)=="table" and existing.__NExisUIRuntime) then
+  pcall(function() globalRegistry.NExisUI=NExisUI end)
+ end
 end
 
 return NExisUI
