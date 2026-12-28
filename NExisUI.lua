@@ -1,4 +1,4 @@
--- NExisUI v3.6.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.7.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -1347,9 +1347,18 @@ function Panel:VirtualList(items,options)
 				local b=ui:_button(scroll,"",{Size=size(-gutter,stride-2),TextXAlignment=Enum.TextXAlignment.Left,ClipsDescendants=true})
 				entry={button=b,index=0};pool[i]=entry
 				b.Activated:Connect(function() if data[entry.index]~=nil then call(options.onSelect,data[entry.index],entry.index) end end)
+    if options.ContextMenu then
+     entry.context=ui:BindContextMenu(b,function(ctx)
+      local item=data[entry.index];if item==nil then return {} end
+      if type(options.ContextMenu)=="function" then return options.ContextMenu(item,entry.index,ctx) end
+      return options.ContextMenu
+     end,{Data=function() return data[entry.index] end,Index=function() return entry.index end,Width=options.ContextMenuWidth})
+    end
 			end
 			entry.button.Size=size(-gutter,stride-2)
-   local index=first+i-1;entry.index=index
+   local index=first+i-1
+   if entry.context and (entry.index~=index or entry.contextItem~=data[index]) then entry.context:Close("row-recycled") end
+   entry.index=index;entry.contextItem=data[index]
 			entry.button.Visible=data[index]~=nil
 			if data[index]~=nil then
 				entry.button.Position=offset(0,(index-1)*stride)
@@ -1358,7 +1367,7 @@ function Panel:VirtualList(items,options)
 				if options.render then call(options.render,entry,data[index],index) end
 			end
 		end
-		for i=needed+1,#pool do pool[i].button.Visible=false end
+		for i=needed+1,#pool do if pool[i].context then pool[i].context:Close("row-hidden") end;pool[i].button.Visible=false end
 	end
 	function control:SetItems(values,preserveScroll)
 		data=values or {};scroll.CanvasSize=offset(0,#data*stride)
@@ -5581,7 +5590,11 @@ do
   if not row or not row.button or evaluate(row.entry.disabled) then return end
   local a=row.entry
   if a.back then self:Back();return end
-  if type(a.children)=="table" then table.insert(self.stack,self.entries);self:SetEntries(a.children,true);return end
+  if type(a.children)=="table" or type(a.children)=="function" then
+   local children=type(a.children)=="function" and evaluate(a.children) or a.children
+   if type(children)~="table" then children={} end
+   table.insert(self.stack,self.entries);self:SetEntries(children,true);return
+  end
   local checked=a.checked
   if checked~=nil then
    local nextValue=not evaluate(checked)
@@ -5612,7 +5625,9 @@ do
   if #sequence==0 then table.insert(sequence,{text="No results",disabled=true}) end
   for i,a in ipairs(sequence) do
    local r={entry=a,y=y}
-   if a.separator then
+   if a.heading then
+    r.frame=ui:_text(self.scroll,tostring(a.heading),{Position=offset(8,y),Size=size(-16,23),Font=Enum.Font.BuilderSansBold,TextSize=12},"muted");y=y+25
+   elseif a.separator then
     r.frame=ui:_frame(self.scroll,{Position=offset(4,y+4),Size=size(-12,1)},"border");y=y+9
    else
     local b,label=labelButton(ui,self.scroll,a.text or a.label or a[1],{Position=offset(0,y),Size=size(-5,28),AutoButtonColor=not evaluate(a.disabled),Selectable=not evaluate(a.disabled)})
@@ -5628,7 +5643,10 @@ do
      ui:_text(b,tostring(a.shortcut),{Position=UDim2.new(1,-trailing,0,0),Size=offset(trailing-5,28),TextXAlignment=Enum.TextXAlignment.Right,TextSize=12},"muted")
     end
     label.Position=offset(leading,0);label.Size=UDim2.new(1,-leading-trailing,1,0)
-    if evaluate(a.disabled) then ui:_paint(label,"TextColor3","muted") end
+    if evaluate(a.disabled) then ui:_paint(label,"TextColor3","muted")
+    elseif a.danger then
+     ui.colors[label].TextColor3=nil;label.TextColor3=ui.theme=="Light" and Color3.fromRGB(164,26,40) or Color3.fromRGB(255,140,150)
+    end
     b.Activated:Connect(function() self:Activate(i) end)
     b.MouseEnter:Connect(function() if not evaluate(a.disabled) then self.index=i;self:_highlight() end end)
     if self.index==0 and not evaluate(a.disabled) then self.index=i end
@@ -6946,7 +6964,7 @@ do
    if not silent then call(callback,self:Get()) end;return self
   end
   function c:SetItems(values,silent) local before=self:Get();self.items=values or {};return self:Set(before,silent) end
-  c.list=self:VirtualList(c.items,{height=options.Height or 150,format=function(v) if options.Format then return options.Format(v) end;return tostring(v) end,
+  c.list=self:VirtualList(c.items,{height=options.Height or 150,ContextMenu=options.ContextMenu,ContextMenuWidth=options.ContextMenuWidth,format=function(v) if options.Format then return options.Format(v) end;return tostring(v) end,
    onSelect=function(v) if options.Multiple then c.selected[v]=not c.selected[v];c.list:SetItems(c.items,true);call(callback,c:Get()) else c:Set(v) end end,
    render=function(entry,v) local selected=options.Multiple and c.selected[v] or c.value==v;ui:_paint(entry.button,"BackgroundColor3",selected and "accent" or "field");ui:_paint(entry.button,"TextColor3",selected and "ink" or "text") end})
   c:Set(default,true);return c
@@ -7071,6 +7089,7 @@ do
   end
   sortView()
   c.list=self:VirtualList(c.view,{height=options.height or 180,rowHeight=options.rowHeight,format=function() return "" end,
+   ContextMenu=options.ContextMenu,ContextMenuWidth=options.ContextMenuWidth,
    onSelect=function(row) c:Select(row) end,render=function(entry,row)
     entry.current=row;entry.cellsByColumn=entry.cellsByColumn or {}
     local g=geometry()
@@ -7082,6 +7101,9 @@ do
        ui:_paint(cell,"TextColor3","text")
        local editRow
        cell.Focused:Connect(function() editRow=entry.current end)
+       if entry.context then cell.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton2 then entry.context:Open(pointer(input),input) end
+       end) end
        cell.FocusLost:Connect(function() if editRow and editRow==entry.current then c:SetCell(editRow,col.id,cell.Text) end;editRow=nil end)
       else cell=ui:_text(entry.button,"",{TextXAlignment=Enum.TextXAlignment.Left}) end
       entry.cellsByColumn[col]=cell
@@ -7094,16 +7116,7 @@ do
      if col.render then call(col.render,cell,row[col.key],row,col) end
     end
     ui:_paint(entry.button,"BackgroundColor3",c.selected[row] and "accent" or "field")
-    if options.ContextMenu and not entry.contextBound then
-     entry.contextBound=true
-     entry.button.InputBegan:Connect(function(input)
-      if input.UserInputType==Enum.UserInputType.MouseButton2 then
-       local actions=options.ContextMenu
-       if type(actions)=="function" then local ok,a=pcall(actions,entry.current);actions=ok and a or {} end
-       if type(actions)=="table" then ui:OpenContextMenu(entry.button,actions,pointer(input)) end
-      end
-     end)
-    end
+
    end})
   local function fitHeader()
    header.Size=size(-math.max(5,(c.list.Scroll.ScrollBarThickness or 0)+2),28);layoutHeaders()
@@ -7157,6 +7170,11 @@ do
   end
   refresh()
   c.list=self:VirtualList(rows,{height=options.height or 200,rowHeight=options.rowHeight,format=function() return "" end,
+   ContextMenu=options.ContextMenu and function(item,index,ctx)
+    ctx.Data=item.node
+    if type(options.ContextMenu)=="function" then return options.ContextMenu(item.node,index,ctx) end
+    return options.ContextMenu
+   end,ContextMenuWidth=options.ContextMenuWidth,
    onSelect=function(item) local n=item.node;c.selected=n;if n.children then expanded[n]=not expanded[n];refresh() else refresh();call(callback,n) end end,
    render=function(entry,item)
     entry.node=item.node;local n=item.node;local indent=math.min(math.min(item.depth,10)*12+10,math.max(10,math.floor(entry.button.Parent.AbsoluteSize.X*.45)-24))
@@ -7312,7 +7330,7 @@ do
   function c:SetValues(values,silent) for id,v in pairs(values or {}) do self:Set(id,v,silent) end;return self end
   function c:SetReadOnly(id,value)
    local p,e=self.items[id],self.editors[id];if not p then return false end;p.ReadOnly=value==true
-   if e and e.box then e.box.TextEditable=not p.ReadOnly end;return true
+   if e and e.box then e.box.TextEditable=not p.ReadOnly end;if e and e.picker then e.picker:SetEnabled(not p.ReadOnly) end;return true
   end
   for i,source in ipairs(properties or {}) do
    local p=copyDict(source);p.Id=p.Id or i;p.Type=string.lower(p.Type or "string")
@@ -7331,6 +7349,13 @@ do
       if p.Type=="boolean" then c:Set(p.Id,not c:Get(p.Id))
       else local entries={};for _,v in ipairs(p.Options or {}) do table.insert(entries,{text=tostring(v),radio=true,checked=function() return c:Get(p.Id)==v end,callback=function() c:Set(p.Id,v) end}) end;ui:OpenPopup(b,entries) end
      end)
+    elseif p.Type=="color" then
+     local b=ui:_button(row,"",{Position=UDim2.fromScale(.47,0),Size=UDim2.new(.53,0,1,0)})
+     ui:_stroke(b);local swatch=ui:_frame(b,{Position=offset(5,5),Size=offset(20,20)});ui:_stroke(swatch)
+     local label=ui:_text(b,"",{Position=offset(30,0),Size=size(-34,30)})
+     local picker=ui:CreateColorEditor(b,Color3.new(0,0,0),function(v) if not p.ReadOnly then c:Set(p.Id,v) end end,{TransparencyEnabled=false})
+     e.picker=picker;picker:SetEnabled(not p.ReadOnly);e.render=function(v) picker:Set(v,true,true);swatch.BackgroundColor3=v;label.Text=stringify(v) end
+     b.Activated:Connect(function() if not p.ReadOnly then picker:Toggle() end end)
     else
      local box=make("TextBox",{Text="",ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,TextEditable=not p.ReadOnly,TextXAlignment=Enum.TextXAlignment.Left,Position=UDim2.fromScale(.47,0),Size=UDim2.new(.53,0,1,0)},row)
      ui:_paint(box,"BackgroundColor3","field");ui:_paint(box,"TextColor3","text");ui:_stroke(box);inset(box,6)
@@ -7520,6 +7545,14 @@ do
   local destinations={}
   for _,tab in ipairs(self.ui.tabs) do if tab~=self.tab and not tab.byId[self.id] then local t=tab;table.insert(destinations,{text=navLabel(t),callback=function() selfPanel:MoveToTab(t) end}) end end
   table.insert(entries,{text="Move to tab",children=destinations,disabled=#destinations==0})
+  if self.customDockMenu then
+   local more=self.customDockMenu
+   if type(more)=="function" then local ok,v=pcall(more,self);more=ok and v or {} end
+   if type(more)=="table" then
+    if self.replaceDockMenu then entries={} elseif #more>0 then table.insert(entries,{separator=true}) end
+    for _,a in ipairs(more) do table.insert(entries,a) end
+   end
+  end
   return self.ui:OpenContextMenu(self.header,entries,position)
  end
  local oldDock=Tab.Dock
@@ -8888,6 +8921,476 @@ do
  end
  local previousCaps=NExisUI.GetCapabilities
  function NExisUI:GetCapabilities() local c=previousCaps(self);c.ContentSizedActions=true;c.VisualAudit=true;return c end
+end
+
+-- v3.7.0: extensible context menus and root-level color editor.
+do
+ NExisUI.VERSION="3.7.0"
+ local function isGui(v)
+  if not v then return false end
+  local ok,r=pcall(function() return v:IsA("GuiObject") end)
+  return ok and r
+ end
+ local function targetOf(v)
+  if isGui(v) then return v end
+  if type(v)=="table" then
+   for _,key in ipairs({"Button","button","Row","row","Frame","frame","Root","root","Scroll","Hex"}) do if isGui(v[key]) then return v[key] end end
+  end
+ end
+ local function screenVisible(ui,obj)
+  if ui.unloaded or not obj or not obj.Parent or ui.visible==false then return false end
+  while obj and obj~=ui.root do
+   if isGui(obj) and obj.Visible==false then return false end
+   obj=obj.Parent
+  end
+  return obj==ui.root
+ end
+ local function inRect(p,obj)
+  if not obj or not obj.Parent then return false end
+  local a,b=obj.AbsolutePosition,obj.AbsoluteSize
+  return p.X>=a.X and p.Y>=a.Y and p.X<=a.X+b.X and p.Y<=a.Y+b.Y
+ end
+ local function resolve(v,...)
+  if type(v)~="function" then return v end
+  local ok,r=pcall(v,...)
+  if not ok then warn("[NExisUI context] "..tostring(r));return nil end
+  return r
+ end
+ -- Snapshot each open: no shared mutable checked state, row data is captured,
+ -- and providers may build new submenus at the moment they are entered.
+ local function menuEntries(source,ctx,depth)
+  if depth>12 then return {} end
+  source=resolve(source,ctx)
+  if type(source)~="table" then return {} end
+  local result={}
+  for _,a in ipairs(source) do
+   if #result>=256 then break end
+   if type(a)=="string" then a={text=a} end
+   if type(a)=="table" and resolve(a.visible,ctx)~=false then
+    local b=copyDict(a);b.text=resolve(a.text or a.label or a[1],ctx);b.heading=resolve(a.heading,ctx)
+    if a.disabled~=nil then b.disabled=function() return resolve(a.disabled,ctx)==true end end
+    if a.checked~=nil and type(a.checked)=="function" then b.checked=function() return resolve(a.checked,ctx)==true end end
+    if a.children then b.children=function() return menuEntries(a.children,ctx,depth+1) end end
+    if a.callback then b.callback=function(value) if a.checked~=nil then call(a.callback,value,ctx) else call(a.callback,ctx) end end end
+    if a.onChange then b.onChange=function(value) call(a.onChange,value,ctx) end end
+    table.insert(result,b)
+   end
+  end
+  return result
+ end
+ local oldOpen=NExisUI.OpenContextMenu
+ function NExisUI:OpenContextMenu(target,actions,position,options)
+  local obj=targetOf(target);if not obj or not screenVisible(self,obj) then return nil end
+  options=options or {}
+  local ctx=options.Context or {UI=self,Target=obj,Position=position,Data=resolve(options.Data),Index=resolve(options.Index)}
+  local popup=oldOpen(self,obj,menuEntries(actions,ctx,0),position,options)
+  if popup then popup.Context=ctx end
+  return popup
+ end
+ function NExisUI:BindContextMenu(target,actions,options)
+  local ui=self;local obj=targetOf(target);assert(obj and (obj==ui.root or obj:IsDescendantOf(ui.root)),"Invalid context menu target")
+  assert(type(actions)=="table" or type(actions)=="function","Expected menu entries or provider")
+  options=options or {};self.contextMenus=self.contextMenus or {}
+  local previous=self.contextMenus[obj];if previous then previous:Destroy() end
+  local h={Target=obj,Enabled=options.Enabled~=false,Destroyed=false,Actions=actions,Options=options,connections={}}
+  local originalActive=obj.Active;obj.Active=true
+  local function bind(signal,fn) table.insert(h.connections,signal:Connect(fn)) end
+  function h:Close(reason)
+   if self.popup then local p=self.popup;self.popup=nil;p:Close(reason or "closed") end
+  end
+  function h:Open(position,input)
+   if self.Destroyed or not self.Enabled or not screenVisible(ui,obj) then return nil end
+   if input and self.lastInput==input and self.popup and not self.popup.closed then return self.popup end
+   self.lastInput=input
+   self:Close("replaced")
+   local ctx={UI=ui,Target=obj,Control=target,Position=position,Input=input,Data=resolve(self.Options.Data,obj),Index=resolve(self.Options.Index,obj),Handle=self}
+   local cfg=copyDict(self.Options);cfg.Context=ctx
+   cfg.OnClose=function(reason) self.popup=nil;call(self.Options.OnClose,reason,ctx) end
+   self.popup=ui:OpenContextMenu(obj,self.Actions,position,cfg);return self.popup
+  end
+  function h:SetActions(value) assert(type(value)=="table" or type(value)=="function","Invalid menu");self:Close("updated");self.Actions=value;return self end
+  function h:SetEnabled(value) self.Enabled=value~=false;if not self.Enabled then self:Close("disabled") end;return self end
+  function h:Destroy()
+   if self.Destroyed then return end;self.Destroyed=true;self:Close("destroyed")
+   for _,c in ipairs(self.connections) do c:Disconnect() end;table.clear(self.connections)
+   if ui.contextMenus[obj]==self then ui.contextMenus[obj]=nil end
+   if obj.Parent then pcall(function() obj.Active=originalActive end) end
+  end
+  h.close=function() h:Close() end
+  h.inside=function(p) return h.popup and not h.popup.closed and inRect(p,h.popup.frame) or false end
+  bind(obj.InputBegan,function(input)
+   if input.UserInputType==Enum.UserInputType.MouseButton2 then h:Open(pointer(input),input) end
+  end)
+  bind(obj.Destroying,function() h:Destroy() end)
+  self.contextMenus[obj]=h;return h
+ end
+ function NExisUI:ContextMenu(target,actions,options) local h=self:BindContextMenu(target,actions,options);return h.close,h end
+ function Panel:BindContextMenu(target,actions,options) return self.ui:BindContextMenu(target,actions,options) end
+ function Panel:SetContextMenu(actions,options)
+  options=options or {};if self.dockContext then self.dockContext:Destroy();self.dockContext=nil end
+  self.customDockMenu=actions;self.replaceDockMenu=options.Replace==true
+  return self
+ end
+ function NExisUI:SetWindowContextMenu(actions,options) return self:BindContextMenu(self.titleBar,actions,options) end
+ function NExisUI.ComponentContext:ContextMenu(target,actions,options)
+  local obj=targetOf(target);assert(obj and (obj==self.root or obj:IsDescendantOf(self.root)),"Target outside component")
+  local h=self.ui:BindContextMenu(target,actions,options);self:OnCleanup(function() h:Destroy() end);return h
+ end
+
+ local function rgbHex(c,t,alpha)
+  local function byte(v) return math.floor(math.clamp(v,0,1)*255+.5) end
+  return string.format("#%02X%02X%02X",byte(c.R),byte(c.G),byte(c.B))..(alpha and string.format("%02X",byte(1-t)) or "")
+ end
+ local function toHSV(c)
+  local mx,mn=math.max(c.R,c.G,c.B),math.min(c.R,c.G,c.B);local d=mx-mn;local h=0
+  if d>0 then if mx==c.R then h=((c.G-c.B)/d)%6 elseif mx==c.G then h=(c.B-c.R)/d+2 else h=(c.R-c.G)/d+4 end end
+  return h/6,mx==0 and 0 or d/mx,mx
+ end
+ local function fromHSV(h,s,v)
+  h=(h%1)*6;s=math.clamp(s,0,1);v=math.clamp(v,0,1)
+  local c=v*s;local x=c*(1-math.abs(h%2-1));local m=v-c
+  local rgb={{c,x,0},{x,c,0},{0,c,x},{0,x,c},{x,0,c},{c,0,x}};local t=rgb[math.floor(h)+1]
+  return Color3.new(t[1]+m,t[2]+m,t[3]+m)
+ end
+ local function parseHex(text)
+  if type(text)~="string" then return nil end
+  text=text:gsub("%s",""):gsub("^#","")
+  if #text==3 or #text==4 then text=text:gsub(".",function(ch) return ch..ch end) end
+  if (#text~=6 and #text~=8) or not text:match("^%x+$") then return nil end
+  return Color3.fromRGB(tonumber(text:sub(1,2),16),tonumber(text:sub(3,4),16),tonumber(text:sub(5,6),16)),#text==8 and 1-tonumber(text:sub(7,8),16)/255 or nil
+ end
+ local function record(list,c,t,limit)
+  local key=rgbHex(c,t,true)
+  for i=#list,1,-1 do if list[i].Key==key then table.remove(list,i) end end
+  table.insert(list,1,{Color=c,Transparency=t,Key=key});while #list>limit do table.remove(list) end
+ end
+ local function checker(parent)
+  for y=0,1 do for x=0,5 do
+   make("Frame",{Position=UDim2.fromScale(x/6,y/2),Size=UDim2.fromScale(1/6,.5),BackgroundColor3=(x+y)%2==0 and Color3.fromRGB(216,216,216) or Color3.fromRGB(134,134,134),Active=false},parent)
+  end end
+ end
+ local function editorField(ui,parent,props)
+  local box=make("TextBox",props,parent);box.ClearTextOnFocus=false;box.Font=Enum.Font.BuilderSans;box.TextSize=14
+  box.TextXAlignment=Enum.TextXAlignment.Center;ui:_paint(box,"BackgroundColor3","field");ui:_paint(box,"TextColor3","text");ui:_stroke(box)
+  return box
+ end
+ local function gradient(parent,colors,rotation,transparency)
+  local props={Rotation=rotation or 0}
+  if colors then
+   local points={};for i,v in ipairs(colors) do points[i]=ColorSequenceKeypoint.new((i-1)/(#colors-1),v) end
+   props.Color=ColorSequence.new(points)
+  end
+  if transparency then props.Transparency=NumberSequence.new(transparency[1],transparency[2]) end
+  return make("UIGradient",props,parent)
+ end
+ local function colorSurface(ui,parent,position,dimensions)
+  local box=ui:_frame(parent,{Position=position,Size=dimensions,ClipsDescendants=true})
+  ui:_stroke(box);checker(box)
+  local fill=make("Frame",{Size=UDim2.fromScale(1,1),Active=false},box)
+  return box,fill
+ end
+ function NExisUI:CreateColorEditor(target,default,callback,options)
+  local ui=self;options=options or {};local anchor=targetOf(target)
+  assert(anchor and anchor:IsDescendantOf(ui.root),"Invalid color editor anchor")
+  self.colorRecent=self.colorRecent or {};self.colorFavorites=self.colorFavorites or {}
+  local c={Anchor=anchor,value=typeof(default)=="Color3" and default or Color3.fromRGB(128,128,128),
+   alpha=options.TransparencyEnabled==false and 0 or bounded(options.Transparency,0,0,1),mode="Visual",enabled=true,rainbow=false,period=bounded(options.RainbowPeriod,5,.25,120),connections={}}
+  c.default=c.value;c.defaultAlpha=c.alpha;c.hue,c.saturation=toHSV(c.value)
+  if type(options.DefaultTab)=="string" and table.find({"Visual","RGB","HSV","Palette"},options.DefaultTab) then c.mode=options.DefaultTab end
+  function c:Get() return self.value,self.alpha end
+  function c:GetHex(includeAlpha) return rgbHex(self.value,self.alpha,includeAlpha==true) end
+  function c:GetHSV() local h,s,v=toHSV(self.value);return (s==0 or v==0) and self.hue or h,v==0 and self.saturation or s,v end
+  local function update(v,t,silent,remember,hue,saturation)
+   c.value=v;c.alpha=options.TransparencyEnabled==false and 0 or math.clamp(t,0,1)
+   local h,s,value=toHSV(v);if hue~=nil then c.hue=hue%1 elseif s>0 then c.hue=h end
+   if saturation~=nil then c.saturation=saturation elseif value>0 then c.saturation=s end
+   if c.Refresh then c:Refresh() end
+   if c.OnPreview then call(c.OnPreview,c.value,c.alpha) end
+   if remember then record(ui.colorRecent,c.value,c.alpha,12) end
+   if not silent then call(callback,c.value,c.alpha) end
+  end
+  function c:SetRainbow(on,period)
+   if self.destroyed then return false end
+   if period~=nil then self.period=bounded(period,self.period,.25,120) end
+   if on==true and options.RainbowEnabled==false then return false end
+   if self.job then self.job:Destroy();self.job=nil end
+   self.rainbow=on==true
+   if self.rainbow then
+    local phase=self.hue
+    self.job=ui:ScheduleUpdate(1/30,function(dt)
+     phase=(phase+dt/self.period)%1;update(fromHSV(phase,1,1),self.alpha,false,false,phase)
+    end,{Owner=anchor,VisibleOnly=false,Immediate=false})
+   end
+   if self.Refresh then self:Refresh() end;return true
+  end
+  function c:Set(v,silent,preserveRainbow)
+   if self.destroyed or typeof(v)~="Color3" then return self end
+   if self.rainbow and not preserveRainbow then self:SetRainbow(false) end
+   update(v,self.alpha,silent,not silent and not self:IsOpen());return self
+  end
+  function c:SetTransparency(v,silent)
+   if self.destroyed then return self end
+   update(self.value,bounded(v,self.alpha,0,1),silent,not silent and not self:IsOpen());return self
+  end
+  function c:SetHex(v,silent)
+   local color,t=parseHex(v);if not color or self.destroyed then return false end
+   if self.rainbow then self:SetRainbow(false) end
+   update(color,t or self.alpha,silent,not silent and not self:IsOpen());return true
+  end
+  function c:SetRGB(r,g,b,silent)
+   return self:Set(Color3.fromRGB(bounded(r,0,0,255),bounded(g,0,0,255),bounded(b,0,0,255)),silent)
+  end
+  function c:SetHSV(h,s,v,silent)
+   if self.destroyed then return self end
+   h=bounded(h,0,0,360)/360;s=bounded(s,0,0,100)/100;v=bounded(v,0,0,100)/100
+   if self.rainbow then self:SetRainbow(false) end
+   update(fromHSV(h,s,v),self.alpha,silent,not silent and not self:IsOpen(),h,s);return self
+  end
+  function c:Randomize(silent) return self:Set(Color3.fromRGB(math.random(0,255),math.random(0,255),math.random(0,255)),silent) end
+  function c:Reset(silent) if self.rainbow then self:SetRainbow(false) end;update(self.default,self.defaultAlpha,silent,false);return self end
+  function c:GetRecent() local out={};for i,v in ipairs(ui.colorRecent) do out[i]=copyDict(v) end;return out end
+  function c:GetFavorites() local out={};for i,v in ipairs(ui.colorFavorites) do out[i]=copyDict(v) end;return out end
+  function c:SaveFavorite()
+   record(ui.colorFavorites,self.value,self.alpha,12);if self.RefreshPalette then self:RefreshPalette() end;return self
+  end
+  function c:RemoveFavorite(index)
+   if ui.colorFavorites[index] then table.remove(ui.colorFavorites,index);if self.RefreshPalette then self:RefreshPalette() end;return true end;return false
+  end
+  function c:IsOpen() return self.Frame~=nil and self.Frame.Parent~=nil end
+  function c:SetMode(mode)
+   if not table.find({"Visual","RGB","HSV","Palette"},mode) then return false end
+   self.mode=mode;if self.Refresh then self:Refresh() end;return true
+  end
+  function c:SetEnabled(on)
+   self.enabled=on~=false;if not self.enabled then self:Close("disabled");self:SetRainbow(false) end;return self
+  end
+  function c:Close(reason)
+   if not self.Frame then return end
+   local frame=self.Frame;self.Frame=nil
+   if ui.colorEditor==self then ui.colorEditor=nil end
+   if self.dragging then ui:_cancelGesture();self.dragging=false end
+   for _,connection in ipairs(self.connections) do connection:Disconnect() end;table.clear(self.connections)
+   self.Refresh=nil;self.RefreshPalette=nil
+   local motion=ui.uiMotion and ui.uiMotion[frame];if motion and motion.animation then motion.animation:Finish() end
+   if frame.Parent then discard(ui,frame) end
+   if reason=="cancel" or reason=="escape" then
+    local snapshot=self.snapshot
+    if snapshot then
+     self:SetRainbow(false);update(snapshot.value,snapshot.alpha,false,false,snapshot.hue,snapshot.saturation);if snapshot.rainbow then self:SetRainbow(true,snapshot.period) end
+    end
+   elseif reason~="destroyed" and reason~="unload" then record(ui.colorRecent,self.value,self.alpha,12) end
+   self.snapshot=nil;call(options.OnClose,reason or "closed",self.value,self.alpha)
+  end
+  function c:Destroy()
+   if self.destroyed then return end;self:Close("destroyed");self:SetRainbow(false);self.destroyed=true
+   if self.ownerConnection then self.ownerConnection:Disconnect();self.ownerConnection=nil end
+  end
+  function c:Toggle() if self:IsOpen() then self:Close("closed") else self:Open() end;return self end
+  function c:Open()
+   if self.destroyed or not self.enabled or not screenVisible(ui,anchor) then return false end
+   if self:IsOpen() then return self end
+   if ui.colorEditor then ui.colorEditor:Close("replaced") end
+   ui:ClosePopup("color-editor");ui:HideTooltip();ui:_cancelGesture()
+   self.snapshot={value=self.value,alpha=self.alpha,hue=self.hue,saturation=self.saturation,rainbow=self.rainbow,period=self.period}
+   local frame=ui:_frame(ui.root,{Name="NExisUIColorEditor",ZIndex=190,Active=true,ClipsDescendants=true},"panel");ui:_stroke(frame)
+   self.Frame=frame;ui.colorEditor=self
+   local function bind(signal,fn) table.insert(self.connections,signal:Connect(fn)) end
+   local function position()
+    local v=ui.root.AbsoluteSize;local a=anchor.AbsolutePosition-ui.root.AbsolutePosition
+    local w=math.max(1,math.min(356,v.X-8));local h=math.max(1,math.min(420,v.Y-8))
+    local y=a.Y+anchor.AbsoluteSize.Y+5;if y+h>v.Y-4 then y=a.Y-h-5 end
+    frame.Position=offset(math.clamp(a.X,4,math.max(4,v.X-w-4)),math.clamp(y,4,math.max(4,v.Y-h-4)));frame.Size=offset(w,h)
+   end
+   position();bind(ui.root:GetPropertyChangedSignal("AbsoluteSize"),position)
+   bind(anchor:GetPropertyChangedSignal("AbsolutePosition"),position);bind(anchor:GetPropertyChangedSignal("AbsoluteSize"),position)
+   local ancestor=anchor
+   while ancestor and ancestor~=ui.root do local obj=ancestor;if isGui(obj) then bind(obj:GetPropertyChangedSignal("Visible"),function() if obj.Visible==false then self:Close("anchor-hidden") end end) end;ancestor=ancestor.Parent end
+   bind(UIS.InputBegan,function(input)
+    if starts(input) or input.UserInputType==Enum.UserInputType.MouseButton2 then
+     local p=pointer(input);if not inRect(p,frame) and not inRect(p,anchor) then self:Close("outside") end
+    end
+   end)
+   local pad=math.max(8,uxInset(ui.appearance and ui.appearance.panelRadius or 0,ui.appearance and ui.appearance.borderWidth or 1))
+   local scroll=ui:_scroll(frame,{Position=offset(pad,pad),Size=UDim2.new(1,-2*pad,1,-2*pad),CanvasSize=offset(0,401)})
+   local body=ui:_frame(scroll,{Size=size(-math.max(5,(ui.appearance and ui.appearance.scrollbarWidth or 4)+2),400),BackgroundTransparency=1})
+   local function button(parent,text,pos,sz,fn,token,icon)
+    local b=ui:_button(parent,text,{Position=pos,Size=sz},token or "field");ui:_stroke(b)
+    if icon then ui:BindIcon(b,icon) end;b.Activated:Connect(fn);return b
+   end
+   ui:_text(body,options.Title or "Color editor",{Position=offset(0,0),Size=size(-36,28),Font=Enum.Font.BuilderSansBold,TextSize=16})
+   local close=button(body,"Close",UDim2.new(1,-28,0,0),offset(28,26),function() self:Close("closed") end)
+   ui:BindIcon(close,"x",{only=true});ui:Tooltip(close,"Close editor")
+   local tabs,pages={},{}
+   for i,name in ipairs({"Visual","RGB","HSV","Palette"}) do
+    tabs[name]=button(body,name,UDim2.new((i-1)/4,0,0,34),UDim2.new(.25,-4,0,28),function() self:SetMode(name) end)
+    pages[name]=ui:_frame(body,{Position=offset(0,68),Size=size(0,192),BackgroundTransparency=1})
+   end
+   local visual=pages.Visual;local sv=make("TextButton",{Name="SaturationValue",Text="",Position=offset(0,0),Size=UDim2.new(1,-30,0,150),AutoButtonColor=false,ClipsDescendants=true},visual)
+   local white=make("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(1,1,1),Active=false},sv);gradient(white,nil,0,{0,1})
+   local black=make("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(0,0,0),Active=false},sv);gradient(black,nil,90,{1,0});ui:_stroke(sv)
+   local marker=make("Frame",{Size=offset(12,12),AnchorPoint=Vector2.new(.5,.5),BackgroundTransparency=1,Active=false,ZIndex=3},sv)
+   make("UICorner",{CornerRadius=UDim.new(.5,0)},marker);make("UIStroke",{Thickness=2,Color=Color3.new(1,1,1)},marker)
+   local hue=make("TextButton",{Name="Hue",Text="",Position=UDim2.new(1,-24,0,0),Size=offset(24,150),AutoButtonColor=false,BackgroundColor3=Color3.new(1,1,1),ClipsDescendants=true},visual)
+   gradient(hue,{Color3.fromRGB(255,0,0),Color3.fromRGB(255,255,0),Color3.fromRGB(0,255,0),Color3.fromRGB(0,255,255),Color3.fromRGB(0,0,255),Color3.fromRGB(255,0,255),Color3.fromRGB(255,0,0)},90);ui:_stroke(hue)
+   local hueMark=make("Frame",{Size=UDim2.new(1,0,0,4),AnchorPoint=Vector2.new(0,.5),BackgroundColor3=Color3.new(1,1,1),Active=false,ZIndex=3},hue);make("UIStroke",{Thickness=1,Color=Color3.new(0,0,0)},hueMark)
+   local alpha=make("TextButton",{Name="Transparency",Text="",Position=offset(0,158),Size=size(0,24),AutoButtonColor=false,ClipsDescendants=true},visual)
+   checker(alpha);local alphaFill=make("Frame",{Size=UDim2.fromScale(1,1),Active=false},alpha);gradient(alphaFill,nil,0,{0,1})
+   local alphaMark=make("Frame",{Size=offset(4,24),AnchorPoint=Vector2.new(.5,0),BackgroundColor3=Color3.new(1,1,1),Active=false,ZIndex=3},alpha);make("UIStroke",{Thickness=1,Color=Color3.new(0,0,0)},alphaMark)
+   alpha.Visible=options.TransparencyEnabled~=false
+   local function drag(obj,fn)
+    obj.InputBegan:Connect(function(input)
+     if not starts(input) then return end
+     local function move(p) if not self:IsOpen() then return end;local a,s=obj.AbsolutePosition,obj.AbsoluteSize;fn(math.clamp((p.X-a.X)/math.max(1,s.X),0,1),math.clamp((p.Y-a.Y)/math.max(1,s.Y),0,1)) end
+     if ui:_begin(input,move,function() self.dragging=false end) then self.dragging=true;move(pointer(input)) end
+    end)
+   end
+   drag(sv,function(x,y) self:SetHSV(self.hue*360,x*100,(1-y)*100) end)
+   drag(hue,function(_,y) local _,s,v=self:GetHSV();self:SetHSV(y*360,s*100,v*100) end)
+   drag(alpha,function(x) self:SetTransparency(x) end)
+   local fields={}
+   for _,mode in ipairs({"RGB","HSV"}) do
+    fields[mode]={}
+    local names=mode=="RGB" and {"Red (0–255)","Green (0–255)","Blue (0–255)"} or {"Hue (0–360°)","Saturation (0–100%)","Value (0–100%)"}
+    for i,name in ipairs(names) do
+     local y=(i-1)*45
+     ui:_text(pages[mode],name,{Position=offset(0,y),Size=UDim2.new(.56,0,0,30)},"muted")
+     local box=editorField(ui,pages[mode],{Text="",Position=UDim2.new(.56,0,0,y),Size=UDim2.new(.44,0,0,30)})
+     fields[mode][i]=box
+     box.FocusLost:Connect(function()
+      if box.Text==box:GetAttribute("NExisUILastValue") then return end
+      local vals={};for j,b in ipairs(fields[mode]) do vals[j]=tonumber(b.Text) end
+      if vals[1] and vals[2] and vals[3] then if mode=="RGB" then self:SetRGB(vals[1],vals[2],vals[3]) else self:SetHSV(vals[1],vals[2],vals[3]) end
+      else self:Refresh() end
+     end)
+    end
+    if options.TransparencyEnabled~=false then
+     ui:_text(pages[mode],"Transparency (0–100%)",{Position=offset(0,135),Size=UDim2.new(.56,0,0,30)},"muted")
+     local box=editorField(ui,pages[mode],{Text="",Position=UDim2.new(.56,0,0,135),Size=UDim2.new(.44,0,0,30)});fields[mode][4]=box
+     box.FocusLost:Connect(function() local n=tonumber(box.Text);if n then self:SetTransparency(n/100) else self:Refresh() end end)
+    end
+   end
+   local palette=pages.Palette;local slots={}
+   local presets=options.Palette or {"#FFFFFF","#C0C8D0","#202429","#000000","#E05263","#FFA043","#F5D34F","#6BCB77","#49BFD7","#64A0FA","#9974EC","#E47BB6"}
+   for group,section in ipairs({"Presets","Recent","Favorites"}) do
+    ui:_text(palette,group==3 and "Favorites (right-click to remove)" or section,{Position=offset(0,(group-1)*56),Size=size(0,22)},"muted")
+    slots[group]={}
+    for i=1,12 do
+     local b=make("TextButton",{Text="",Position=UDim2.new((i-1)/12,0,0,(group-1)*56+23),Size=UDim2.new(1/12,-3,0,25),AutoButtonColor=false,ClipsDescendants=true},palette);ui:_stroke(b)
+     slots[group][i]=b
+     b.Activated:Connect(function()
+      local entry=group==1 and presets[i] or group==2 and ui.colorRecent[i] or ui.colorFavorites[i]
+      if group==1 then if typeof(entry)=="Color3" then self:Set(entry) elseif entry then self:SetHex(entry) end
+      elseif entry then if self.rainbow then self:SetRainbow(false) end;update(entry.Color,entry.Transparency,false,false) end
+     end)
+     if group==3 then b.InputBegan:Connect(function(input) if input.UserInputType==Enum.UserInputType.MouseButton2 then self:RemoveFavorite(i) end end) end
+    end
+   end
+   function self:RefreshPalette()
+    for group,items in ipairs({presets,ui.colorRecent,ui.colorFavorites}) do
+     for i,b in ipairs(slots[group]) do
+      local entry=items[i];local col,t
+      if group==1 then if typeof(entry)=="Color3" then col=entry else col,t=parseHex(entry) end elseif entry then col=entry.Color;t=entry.Transparency end
+      b.Visible=col~=nil;if col then b.BackgroundColor3=col;b.BackgroundTransparency=t or 0 end
+     end
+    end
+   end
+   local _,preview=colorSurface(ui,body,offset(0,266),offset(50,30))
+   local hex=editorField(ui,body,{Text="",Position=offset(56,266),Size=UDim2.new(1,-56,0,30)})
+   hex.FocusLost:Connect(function() if not self:SetHex(hex.Text) then self:Refresh() end end)
+   local rainbow=button(body,"Rainbow",offset(0,304),UDim2.new(.48,-3,0,28),function() self:SetRainbow(not self.rainbow) end)
+   local random=button(body,"Random",UDim2.new(.48,3,0,304),UDim2.new(.52,-3,0,28),function() self:Randomize() end,"field","refresh-cw")
+   rainbow.Visible=options.RainbowEnabled~=false
+   local speed=editorField(ui,body,{Text="",Position=UDim2.new(.55,0,0,338),Size=UDim2.new(.45,0,0,28)})
+   local speedLabel=ui:_text(body,"Rainbow period (s)",{Position=offset(0,338),Size=UDim2.new(.55,-4,0,28)},"muted")
+   speed.Visible=rainbow.Visible;speedLabel.Visible=rainbow.Visible
+   speed.FocusLost:Connect(function() local v=tonumber(speed.Text);if v then self:SetRainbow(self.rainbow,v) else self:Refresh() end end)
+   local function bottom(text,x,fn,token) return button(body,text,UDim2.new(x/4,0,0,372),UDim2.new(.25,-3,0,28),fn,token) end
+   bottom("Reset",0,function() self:Reset() end);bottom("Favorite",1,function() self:SaveFavorite() end)
+   bottom("Cancel",2,function() self:Close("cancel") end);bottom("Apply",3,function() self:Close("apply") end,"accent")
+   function self:Refresh()
+    local h,s,v=self:GetHSV();sv.BackgroundColor3=fromHSV(h,1,1);marker.Position=UDim2.fromScale(s,1-v);hueMark.Position=UDim2.fromScale(0,h);alphaMark.Position=UDim2.fromScale(self.alpha,0);alphaFill.BackgroundColor3=self.value
+    preview.BackgroundColor3=self.value;preview.BackgroundTransparency=self.alpha
+    if UIS:GetFocusedTextBox()~=hex then hex.Text=self:GetHex(options.TransparencyEnabled~=false and self.alpha>0) end
+    local values={RGB={self.value.R*255,self.value.G*255,self.value.B*255,self.alpha*100},HSV={h*360,s*100,v*100,self.alpha*100}}
+    for mode,boxes in pairs(fields) do for i,box in ipairs(boxes) do if UIS:GetFocusedTextBox()~=box then box.Text=string.format(i==1 and mode=="HSV" and "%.1f" or "%.0f",values[mode][i]);box:SetAttribute("NExisUILastValue",box.Text) end end end
+    for mode,page in pairs(pages) do local on=mode==self.mode;page.Visible=on;ui:_paint(tabs[mode],"BackgroundColor3",on and "accent" or "field");ui:_paint(tabs[mode],"TextColor3",on and "ink" or "text") end
+    ui:_paint(rainbow,"BackgroundColor3",self.rainbow and "accent" or "field");ui:_paint(rainbow,"TextColor3",self.rainbow and "ink" or "text")
+    if UIS:GetFocusedTextBox()~=speed then speed.Text=string.format("%.2f",self.period) end
+   end
+   self:RefreshPalette();self:Refresh()
+   if ui._motionPopup then ui:_motionPopup({frame=frame,scroll=scroll,stack={}}) end
+   return self
+  end
+  c.ownerConnection=anchor.Destroying:Connect(function() c:Destroy() end)
+  return c
+ end
+ function Panel:ColorPicker(text,default,callback,options)
+  options=copyDict(options);options.Title=options.Title or tostring(text)
+  local ui=self.ui;local row=self:_row(54);ui:_text(row,text,{Size=size(0,20)})
+  local button=ui:_button(row,"Edit color",{Position=offset(0,23),Size=size(0,30),ClipsDescendants=true});ui:_stroke(button)
+  button.TextTransparency=1
+  local swatch,fill=colorSurface(ui,button,offset(5,4),offset(33,22))
+  local hex=editorField(ui,button,{Text="",Position=offset(44,3),Size=size(-74,24),BackgroundTransparency=1});hex.TextXAlignment=Enum.TextXAlignment.Left
+  ui:CreateGlyph(button,"chevron-down",{position=UDim2.new(1,-14,.5,0),size=14})
+  local function fit()
+   local w=button.AbsoluteSize.X
+   hex.Visible=w>=106;swatch.Size=offset(math.min(33,math.max(10,w-33)),22)
+  end
+  button:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit);fit()
+  local c=ui:CreateColorEditor(button,default,callback,options);c.Row=row;c.Button=button;c.Swatch=swatch;c.Hex=hex
+  c.OnPreview=function(v,t) fill.BackgroundColor3=v;fill.BackgroundTransparency=t;if UIS:GetFocusedTextBox()~=hex then hex.Text=c:GetHex(t>0) end end
+  hex.FocusLost:Connect(function() if not c:SetHex(hex.Text) then hex.Text=c:GetHex(c.alpha>0) end end)
+  c.OnPreview(c.value,c.alpha)
+  local enabled=c.SetEnabled
+  function c:SetEnabled(v) enabled(self,v);button.Interactable=self.enabled;button.Selectable=self.enabled;hex.TextEditable=self.enabled;return self end
+  button.Activated:Connect(function() c:Toggle() end);ui:Tooltip(button,"Open color editor")
+  if options.Rainbow==true then c:SetRainbow(true) end
+  return c
+ end
+ -- Close editor before competing overlays or workspace changes. Escape cancels edits.
+ local popup=NExisUI.OpenPopup
+ function NExisUI:OpenPopup(...) if self.colorEditor then self.colorEditor:Close("replaced") end;return popup(self,...) end
+ local nav=NExisUI._navKey
+ function NExisUI:_navKey(input,processed)
+  if self.colorEditor and input.KeyCode==Enum.KeyCode.Escape then self.colorEditor:Close("escape");return true end
+  return nav(self,input,processed)
+ end
+ local tab=NExisUI.SelectTab
+ function NExisUI:SelectTab(value,...)
+  if self.colorEditor and value~=self.current and value~=nil then self.colorEditor:Close("tab-changed") end
+  return tab(self,value,...)
+ end
+ local visible=NExisUI.SetVisible
+ function NExisUI:SetVisible(value,...) if value==false and self.colorEditor then self.colorEditor:Close("hidden") end;return visible(self,value,...) end
+ local modal=NExisUI.Modal
+ function NExisUI:Modal(...) if self.colorEditor then self.colorEditor:Close("modal") end;return modal(self,...) end
+ local command=NExisUI.OpenCommandPalette
+ function NExisUI:OpenCommandPalette(...) if self.colorEditor then self.colorEditor:Close("palette") end;return command(self,...) end
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  if self.colorEditor then self.colorEditor:Close("unload") end
+  local menus={};for _,h in pairs(self.contextMenus or {}) do table.insert(menus,h) end
+  for _,h in ipairs(menus) do h:Destroy() end
+  return cleanup(self)
+ end
+ local new=NExisUI.new
+ function NExisUI.new(opts)
+  local ui=new(opts)
+  if not ui.unloaded and not (type(opts)=="table" and opts.windowContextMenu==false) then
+   ui:SetWindowContextMenu(function()
+    return {
+     {text=ui.maximized and "Restore" or "Maximize",icon="maximize-2",callback=function() ui:ToggleMaximized() end},
+     {text="Minimize",icon="minus",callback=function() ui:SetVisible(false) end},
+     {text="Center",icon="move",callback=function() ui:Center() end},
+     {text="Lock layout",checked=function() return ui.locked==true end,onChange=function(v) ui:SetLocked(v) end},
+     {separator=true},{text="Close window",icon="x",danger=true,callback=function() ui:Close() end}
+    }
+   end)
+  end
+  return ui
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.ContextMenuBindings=true;c.AdvancedColorEditor=true;return c end
 end
 
 return NExisUI
