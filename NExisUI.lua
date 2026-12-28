@@ -1,4 +1,4 @@
--- NExisUI v3.5.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.6.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -55,6 +55,21 @@ local function finite(value, fallback)
 	if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return fallback end
 	return value
 end
+local uxTextService
+pcall(function() uxTextService=game:GetService("TextService") end)
+local function uxTextWidth(obj,text)
+ local fs=obj.TextSize or 14
+ if uxTextService then
+  local ok,v=pcall(function() return uxTextService:GetTextSize(tostring(text),fs,obj.Font,Vector2.new(100000,10000)).X end)
+  if ok and finite(v,nil) then return math.ceil(v) end
+ end
+ local n=#tostring(text)
+ if utf8 and utf8.len then n=utf8.len(tostring(text)) or n end
+ return math.ceil(n*fs*.6)
+end
+local function uxInset(radius,border)
+ return radius>0 and math.ceil(radius*.30)+math.ceil(border or 0) or 0
+end
 local function call(callback, ...)
 	if type(callback) ~= "function" then return end
 	local ok, err = pcall(callback, ...)
@@ -98,7 +113,9 @@ function NExisUI:_frame(parent, props, token)
 end
 function NExisUI:_stroke(obj, token)
 	local line = make("UIStroke",{Thickness=1, ApplyStrokeMode=Enum.ApplyStrokeMode.Border},obj)
-	self:_paint(line,"Color",token or "border")
+	-- Inner borders do not extend outside clipped or adjacent surfaces.
+ pcall(function() line.BorderStrokePosition=Enum.BorderStrokePosition.Inner end)
+ self:_paint(line,"Color",token or "border")
 	return line
 end
 function NExisUI:_text(parent, text, props, token)
@@ -593,10 +610,17 @@ function Panel:Slider(text, min, max, default, callback, step)
 	local shown=ui:_text(row,"",{AnchorPoint=Vector2.new(1,0),Position=UDim2.fromScale(1,0),Size=offset(70,20),
 		TextXAlignment=Enum.TextXAlignment.Right},"muted")
 	local hit=ui:_button(row,"",{Position=offset(0,23),Size=size(0,20),BackgroundTransparency=1})
-	local track=ui:_frame(hit,{Position=offset(0,7),Size=size(0,6)},"field")
+	local track=ui:_frame(hit,{Position=offset(7,7),Size=size(-14,6)},"field")
 	local fill=ui:_frame(track,{Size=UDim2.fromScale(0,1)},"accent")
 	local knob=ui:_frame(track,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(0,.5),Size=offset(12,14)},"text")
-	local control={Row=row,Label=titleLabel,ValueLabel=shown}
+	local function fitReadout()
+  local w=math.min(math.max(48,uxTextWidth(shown,shown.Text)+4),math.max(1,math.floor(row.AbsoluteSize.X*.48)))
+  shown.Size=offset(w,20);titleLabel.Size=size(-w-6,20)
+ end
+ row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitReadout)
+ shown:GetPropertyChangedSignal("Text"):Connect(fitReadout)
+ shown:GetPropertyChangedSignal("TextSize"):Connect(fitReadout);fitReadout()
+ local control={Row=row,Label=titleLabel,ValueLabel=shown}
 	function control:Set(n,silent)
 		n=math.clamp(finite(n,min),min,max)
 		n=n==max and max or math.clamp(min+math.floor((n-min)/step+.5)*step,min,max)
@@ -673,8 +697,13 @@ function Panel:Input(text, placeholder, callback)
 end
 function Panel:Keybind(text, default, callback)
 	local ui=self.ui;local row=self:_row(28)
-	ui:_text(row,text,{Size=size(-110,28)})
-	local b=ui:_button(row,"",{AnchorPoint=Vector2.new(1,0),Position=UDim2.fromScale(1,0),Size=offset(104,28)})
+	local label=ui:_text(row,text,{Size=size(-110,28)})
+ local b=ui:_button(row,"",{AnchorPoint=Vector2.new(1,0),Position=UDim2.fromScale(1,0),Size=offset(104,28)})
+ local function fit()
+  local w=math.min(104,math.max(1,math.floor(row.AbsoluteSize.X*.48)))
+  b.Size=offset(w,28);label.Size=size(-w-6,28)
+ end
+ row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit);fit()
 	local edge=ui:_stroke(b)
 	local bind={key=default or Enum.KeyCode.Unknown,button=b,callback=callback}
 	function bind:Refresh() b.Text=keyName(self.key);ui:_paint(edge,"Color","border") end
@@ -690,8 +719,8 @@ function Panel:Keybind(text, default, callback)
 end
 function Panel:Stat(name,get)
 	local row=self:_row(24)
-	self.ui:_text(row,name,{Size=UDim2.new(.5,0,1,0)},"muted")
-	local value=self.ui:_text(row,"...",{Position=UDim2.fromScale(.5,0),Size=UDim2.fromScale(.5,1),
+	self.ui:_text(row,name,{Size=UDim2.new(.5,-3,1,0)},"muted")
+	local value=self.ui:_text(row,"...",{Position=UDim2.new(.5,3,0,0),Size=UDim2.new(.5,-3,1,0),
 		TextXAlignment=Enum.TextXAlignment.Right,Font=Enum.Font.BuilderSansMedium})
 	table.insert(self.ui.stats,{label=value,get=get,panel=self})
 	return value
@@ -1302,22 +1331,25 @@ function Panel:VirtualList(items,options)
 	local stride=math.max(18,finite(options.rowHeight,28))
 	local pool={}
 	local data=items or {};local control={}
-	local lastFirst,lastVisible,pending
+	local lastFirst,lastVisible,lastWidth,pending
 	local function refresh(force)
 		if not scroll.Parent then return end
 		local visible=math.max(1,math.ceil(scroll.AbsoluteSize.Y/stride)+2)
 		local first=math.max(1,math.floor(scroll.CanvasPosition.Y/stride)+1)
 		local needed=math.min(visible,#data)
-		if not force and lastFirst==first and lastVisible==needed then return end
-		lastFirst,lastVisible=first,needed
+		local gutter=math.max(5,(scroll.ScrollBarThickness or 0)+2)
+  local width=scroll.AbsoluteSize.X
+  if not force and lastFirst==first and lastVisible==needed and lastWidth==width then return end
+  lastFirst,lastVisible,lastWidth=first,needed,width
 		for i=1,needed do
 			local entry=pool[i]
 			if not entry then
-				local b=ui:_button(scroll,"",{Size=size(-5,stride-2),TextXAlignment=Enum.TextXAlignment.Left})
+				local b=ui:_button(scroll,"",{Size=size(-gutter,stride-2),TextXAlignment=Enum.TextXAlignment.Left,ClipsDescendants=true})
 				entry={button=b,index=0};pool[i]=entry
 				b.Activated:Connect(function() if data[entry.index]~=nil then call(options.onSelect,data[entry.index],entry.index) end end)
 			end
-			local index=first+i-1;entry.index=index
+			entry.button.Size=size(-gutter,stride-2)
+   local index=first+i-1;entry.index=index
 			entry.button.Visible=data[index]~=nil
 			if data[index]~=nil then
 				entry.button.Position=offset(0,(index-1)*stride)
@@ -1341,6 +1373,7 @@ function Panel:VirtualList(items,options)
 	end
 	scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(schedule)
 	scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(schedule)
+ scroll:GetPropertyChangedSignal("ScrollBarThickness"):Connect(function() refresh(true) end)
 	control:SetItems(data)
 	return control
 end
@@ -2514,9 +2547,11 @@ function NExisUI:_applyAppearanceObject(obj,entry)
 	if entry.role=="scroll" then if obj.ScrollBarThickness~=a.scrollbarWidth then obj.ScrollBarThickness=a.scrollbarWidth end;return end
 	local radius=roundedRole(obj,entry.role,a)
 	if entry.corner and not entry.corner.Parent then entry.corner=nil end
-	if radius>0 and not entry.corner then
+ if not entry.corner then entry.corner=obj:FindFirstChildOfClass("UICorner") end
+ if obj:IsA("ScrollingFrame") then radius=0 end
+ if radius>0 and not entry.corner then
 		entry.corner=make("UICorner",{CornerRadius=UDim.new(0,radius)},obj)
-	elseif entry.corner and entry.lastRadius~=radius then entry.corner.CornerRadius=UDim.new(0,radius) end
+	elseif entry.corner and (entry.corner.CornerRadius.Scale~=0 or entry.corner.CornerRadius.Offset~=radius) then entry.corner.CornerRadius=UDim.new(0,radius) end
 	entry.lastRadius=radius
 	if entry.alpha~=nil then
 		local alpha=entry.alpha+(1-entry.alpha)*alphaFor(entry.role,a)
@@ -2597,7 +2632,7 @@ end
 function NExisUI:_applyChrome()
 	if self.unloaded or not self.pinnedList then return end
 	local a=self.appearance or APPEARANCE_DEFAULT
-	local margin=math.max(a.windowPadding,math.floor(a.windowRadius*.27))
+	local margin=math.max(a.windowPadding,uxInset(a.windowRadius,a.borderWidth))
 	local width=self.main.AbsoluteSize.X
 	local height=self.main.AbsoluteSize.Y
 	if width<=1 then width=self.requestedSize.X end
@@ -2676,7 +2711,7 @@ function NExisUI:_applyAppearance()
 	local previous=self.appearanceApplied
 	local a=self.appearance
 	local changed=not previous
-	for _,key in ipairs({"navigation","header","windowPadding","windowRadius","sidebarWidth","tabHeight","showAvatar","showStatus","dockGap"}) do if not previous or previous[key]~=a[key] then changed=true end end
+	for _,key in ipairs({"navigation","header","windowPadding","windowRadius","borderWidth","sidebarWidth","tabHeight","showAvatar","showStatus","dockGap"}) do if not previous or previous[key]~=a[key] then changed=true end end
 	self.appearanceApplied=appearanceCopy(a)
 	if changed then self:_applyChrome();for _,tab in ipairs(self.tabs) do tab:RequestLayout() end end
 	-- Subscribers are internal controls or developer callbacks.
@@ -2905,38 +2940,51 @@ function Panel:Badge(text,kind)
 	return b
 end
 function Panel:ButtonGroup(actions,options)
-	actions=actions or {};options=options or {}
-	local ui=self.ui;local row=self:_row(32)
-	local minWidth=bounded(options.minWidth,120,70,240)
-	local buttons={}
-	for i,a in ipairs(actions) do
-		local b=ui:_button(row,a.text or a[1] or "Action",{},a.style=="primary" and "accent" or "field")
-		ui:_stroke(b)
-		if a.style=="outline" or a.style=="dotted" then ui:_registerAppearance(b,"control",1) end
-		buttons[i]=b;if a.icon and self.ui and self.ui.BindIcon then self.ui:BindIcon(b,a.icon) end
-		b.Activated:Connect(function() call(a.callback or a[2]) end)
-	end
-	local function resize()
-		if not row.Parent then return end
-		local width=math.max(1,row.AbsoluteSize.X)
-		local cols=math.max(1,math.min(#buttons,math.floor((width+5)/(minWidth+5))))
-		local w=math.max(1,math.floor((width-(cols-1)*5)/cols))
-		for i,b in ipairs(buttons) do
-			b.Position=offset(((i-1)%cols)*(w+5),math.floor((i-1)/cols)*35)
-			b.Size=offset(w,30)
-		end
-		row.Size=size(-5,math.max(30,math.ceil(#buttons/cols)*35-5))
-	end
-	row:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize);resize()
-	return buttons
+ actions=actions or {};options=options or {}
+ local ui=self.ui;local row=self:_row(32)
+ local minimum=bounded(options.minWidth,76,44,320)
+ local buttons={}
+ for i,a in ipairs(actions) do
+  local b=ui:_button(row,a.text or a[1] or "Action",{ClipsDescendants=true},a.style=="primary" and "accent" or "field")
+  ui:_stroke(b,a.style=="primary" and "accent" or "border")
+  if a.style=="outline" or a.style=="dotted" then ui:_registerAppearance(b,"control",1) end
+  buttons[i]=b;if a.icon and ui.BindIcon then ui:BindIcon(b,a.icon) end
+  b.Activated:Connect(function() call(a.callback or a[2]) end)
+ end
+ local busy=false
+ local function resize()
+  if busy or not row.Parent then return end;busy=true
+  local width=math.max(1,math.floor(row.AbsoluteSize.X))
+  local desired=minimum
+  for i,b in ipairs(buttons) do
+   desired=math.max(desired,uxTextWidth(b,b.Text)+24+(actions[i].icon and (ui.iconSize or 16)+8 or 0))
+  end
+  desired=math.min(desired,bounded(options.maxWidth,320,minimum,640),width)
+  local gap=6
+  local cols=math.max(1,math.min(#buttons,math.floor((width+gap)/(desired+gap))))
+  local w=options.fill==true and math.max(1,math.floor((width-(cols-1)*gap)/cols)) or desired
+  for i,b in ipairs(buttons) do
+   b.Position=offset(((i-1)%cols)*(w+gap),math.floor((i-1)/cols)*36)
+   b.Size=offset(w,30)
+  end
+  local height=math.max(30,math.ceil(#buttons/cols)*36-gap)
+  if row.Size.Y.Offset~=height then row.Size=size(-5,height) end
+  busy=false
+ end
+ row:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+ for _,b in ipairs(buttons) do for _,k in ipairs({"Text","TextSize","Font"}) do b:GetPropertyChangedSignal(k):Connect(resize) end end
+ ui.uxStripFits=ui.uxStripFits or {};ui.uxStripFits[row]=resize
+ row.Destroying:Connect(function() ui.uxStripFits[row]=nil end);resize()
+ return buttons
 end
 function NExisUI:SetAccentColor(color)
 	if typeof(color)~="Color3" then return false end
 	local tokens={}
 	for key,value in pairs(self.palette) do tokens[key]=value end
 	tokens.accent=color
-	local luminance=.2126*color.R+.7152*color.G+.0722*color.B
-	tokens.ink=luminance>.5 and Color3.fromRGB(15,18,22) or Color3.fromRGB(244,247,252)
+	local function linear(v) return v<=.04045 and v/12.92 or ((v+.055)/1.055)^2.4 end
+ local luminance=.2126*linear(color.R)+.7152*linear(color.G)+.0722*linear(color.B)
+ tokens.ink=(luminance+.05)/.05>=1.05/(luminance+.05) and Color3.fromRGB(0,0,0) or Color3.fromRGB(255,255,255)
 	local ok=self:RegisterTheme("Custom accent",tokens)
 	return ok and self:SetTheme("Custom accent")
 end
@@ -3143,19 +3191,20 @@ end
 function NExisUI:_renderIconBinding(button,entry)
  if entry.overlay then discard(self,entry.overlay);entry.overlay=nil end
  button.TextTransparency=entry.original
- if self.iconsEnabled==false then return end
- local d=self:ResolveIcon(entry.name,entry.pack)
- if not d then return end
+ entry.glyph=nil;entry.label=nil
+ local d=self.iconsEnabled~=false and entry.name and self:ResolveIcon(entry.name,entry.pack)
+ if not d and (not entry.trailing or entry.trailing==0) then return end
  local n=entry.size or self.iconSize or 16
  local layer=make("Frame",{Name="NExisUIIcon",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=button.ZIndex+1},button)
  entry.overlay=layer
- local image=make("ImageLabel",{Name="Glyph",BackgroundTransparency=1,Active=false,Size=offset(n,n),
+ local image=d and make("ImageLabel",{Name="Glyph",BackgroundTransparency=1,Active=false,Size=offset(n,n),
   AnchorPoint=Vector2.new(entry.only and .5 or 0,.5),Position=entry.only and UDim2.fromScale(.5,.5) or UDim2.new(0,5,.5,0),
   Image=d.Image,ImageRectSize=d.ImageRectSize,ImageRectOffset=d.ImageRectOffset,ScaleType=Enum.ScaleType.Fit,
   ImageColor3=button.TextColor3,ZIndex=layer.ZIndex},layer)
  entry.glyph=image;entry.label=nil
  if not entry.only then
-  entry.label=make("TextLabel",{BackgroundTransparency=1,Active=false,Position=offset(n+11,0),Size=UDim2.new(1,-n-14,1,0),
+  local left=d and n+11 or 9
+  entry.label=make("TextLabel",{BackgroundTransparency=1,Active=false,Position=offset(left,0),Size=UDim2.new(1,-left-math.max(5,entry.trailing or 0),1,0),
    Text=button.Text,TextColor3=button.TextColor3,Font=button.Font,TextSize=button.TextSize,TextXAlignment=Enum.TextXAlignment.Left,
    TextTruncate=Enum.TextTruncate.AtEnd,ZIndex=layer.ZIndex},layer)
  end
@@ -3170,14 +3219,14 @@ function NExisUI:BindIcon(button,name,options)
    button:GetPropertyChangedSignal(p):Connect(function()
     if entry.overlay and entry.overlay.Parent then
      if entry.label then entry.label[p]=button[p] end
-     if p=="TextColor3" then entry.glyph.ImageColor3=button.TextColor3 end
+     if p=="TextColor3" and entry.glyph then entry.glyph.ImageColor3=button.TextColor3 end
     end
    end)
   end
   button.Destroying:Connect(function() if self.iconBindings then self.iconBindings[button]=nil end end)
  end
- if entry.name==name and entry.only==(options.only==true) and entry.pack==options.pack and entry.size==options.size then return button end
- entry.name=name;entry.only=options.only==true;entry.pack=options.pack;entry.size=options.size
+ if entry.name==name and entry.only==(options.only==true) and entry.pack==options.pack and entry.size==options.size and entry.trailing==(options.trailing or 0) then return button end
+ entry.name=name;entry.only=options.only==true;entry.pack=options.pack;entry.size=options.size;entry.trailing=options.trailing or 0
  self:_renderIconBinding(button,entry)
  return button
 end
@@ -3476,6 +3525,7 @@ function Tab:Dock(title,options)
  end)
  -- On very narrow stacks, avoid covering the title; drag-out remains available.
  local function fitHeader()
+  if p._layoutUXChrome then p:_layoutUXChrome();return end
   local show=header.AbsoluteSize.X>=220 and p.dockable~=false
   p.detachButton.Visible=show;p.header.Size=size(show and -134 or -101,HEADER)
  end
@@ -5440,7 +5490,7 @@ do
   for _,g in ipairs(snapshot) do if g.frame.Parent then g:Render() end end
  end
  local function labelButton(ui,parent,text,props,token)
-  local b=ui:_button(parent,"",props,token or "field")
+  local b=ui:_button(parent,"",props,token or "field");b.ClipsDescendants=true
   local label=ui:_text(b,tostring(text or ""),{Position=offset(9,0),Size=UDim2.new(1,-34,1,0),
    TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},"text")
   return b,label
@@ -5480,7 +5530,13 @@ do
   local p=self.anchor.AbsolutePosition-ui.root.AbsolutePosition;local a=self.anchor.AbsoluteSize
   local w=math.min(math.max(100,self.options.Width or a.X),math.max(1,v.X-8))
   local maxH=math.min(self.options.MaxHeight or 280,math.max(1,v.Y-8))
-  local h=math.min(maxH,self.contentHeight+8)
+  local aStyle=ui.appearance or APPEARANCE_DEFAULT
+  local pad=math.max(4,uxInset(aStyle.panelRadius,aStyle.borderWidth))
+  pad=math.min(pad,math.max(1,math.floor((w-1)/3)),math.max(1,math.floor((maxH-1)/3)))
+  local h=math.min(maxH,self.contentHeight+2*pad)
+  if self.padding~=pad then
+   self.padding=pad;self.scroll.Position=offset(pad,pad);self.scroll.Size=UDim2.new(1,-2*pad,1,-2*pad)
+  end
   local x,y=p.X,p.Y+a.Y+4
   if self.options.Position then x=self.options.Position.X;y=self.options.Position.Y
   elseif y+h>v.Y-4 and p.Y-h-4>=0 then y=p.Y-h-4 end
@@ -6770,6 +6826,22 @@ do
    useDrag(panel,handle,function(_,delta) if c.enabled and origin~=nil then c:Set(origin+delta.X*step/4) end end,function() origin=c.enabled and c.value or nil end)
    ui:Tooltip(handle,"Drag horizontally to adjust");c.DragHandle=handle
   end
+  local function fit()
+   local narrow=row.AbsoluteSize.X>0 and row.AbsoluteSize.X<(drag and 145 or 112)
+   local n=drag and 3 or 2
+   if narrow then
+    row.Size=size(-5,90);box.Position=offset(0,23);box.Size=size(0,30)
+    minus.Position=offset(0,57);minus.Size=UDim2.new(1/n,-3,0,30)
+    plus.Position=UDim2.new(1-1/n,3,0,57);plus.Size=UDim2.new(1/n,-3,0,30)
+    if c.DragHandle then c.DragHandle.Position=UDim2.new(1/n,1,0,57);c.DragHandle.Size=UDim2.new(1/n,-2,0,30) end
+   else
+    row.Size=size(-5,54);minus.Position=offset(0,23);minus.Size=offset(28,30)
+    plus.Position=UDim2.new(1,-28,0,23);plus.Size=offset(28,30)
+    box.Position=offset(31,23);box.Size=UDim2.new(1,drag and -94 or -62,0,30)
+    if c.DragHandle then c.DragHandle.Position=UDim2.new(1,-60,0,23);c.DragHandle.Size=offset(28,30) end
+   end
+  end
+  row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit);fit()
   c:Set(default,true);return c
  end
  function Panel:InputNumber(text,min,max,default,callback,step) return numberInput(self,text,min,max,default,callback,step,false) end
@@ -6894,7 +6966,8 @@ do
   return {id=i,title=tostring(v),key=i,weight=1}
  end
  function Panel:DataTable(columns,rows,options)
-  options=options or {};local ui=self.ui;local header=self:_row(28)
+  options=options or {};local ui=self.ui;local headerRow=self:_row(28)
+  local header=ui:_frame(headerRow,{Size=size(-5,28),BackgroundTransparency=1,ClipsDescendants=true})
   local c={columns={},source=rows or {},selected={},headers={},view={},sortId=nil,descending=false}
   for i,v in ipairs(columns or {}) do if i<=32 then table.insert(c.columns,descriptor(v,i)) end end
   local function colById(id) for i,col in ipairs(c.columns) do if col.id==id then return col,i end end end
@@ -6939,9 +7012,14 @@ do
    for _,col in ipairs(c.columns) do
     local h=c.headers[col];local r=g[col]
     if h then
-     h.button.Position=UDim2.fromScale(r.x,0);h.button.Size=UDim2.new(r.w,-3,1,0)
+     local width=math.max(0,math.floor(header.AbsoluteSize.X*r.w))
+     h.button.Position=UDim2.fromScale(r.x,0);h.button.Size=offset(math.max(0,width-3),28)
+     h.button.Visible=width>=8;h.button.Selectable=width>=8
      h.grip.Position=UDim2.new(r.x+r.w,-5,0,0)
-     h.arrow:Set(c.sortId==col.id and (c.descending and "chevron-down" or "chevron-up") or nil)
+     h.grip.Visible=width>=12;h.grip.Selectable=width>=12
+     local arrow=c.sortId==col.id and width>=38
+     h.label.Size=UDim2.new(1,arrow and -23 or -7,1,0)
+     h.arrow:Set(arrow and (c.descending and "chevron-down" or "chevron-up") or nil)
     end
    end
    if c.list then c.list:Refresh() end
@@ -7008,7 +7086,9 @@ do
       else cell=ui:_text(entry.button,"",{TextXAlignment=Enum.TextXAlignment.Left}) end
       entry.cellsByColumn[col]=cell
      end
-     local r=g[col];cell.Position=UDim2.new(r.x,3,0,0);cell.Size=UDim2.new(r.w,-6,1,0)
+     local r=g[col];local width=math.max(0,math.floor(math.max(0,entry.button.Parent.AbsoluteSize.X-math.max(5,(entry.button.Parent.ScrollBarThickness or 0)+2))*r.w))
+     cell.Position=UDim2.new(r.x,3,0,0);cell.Size=UDim2.new(0,math.max(0,width-6),1,0)
+     cell.Visible=width>=7
      if UIS:GetFocusedTextBox()~=cell then cell.Text=tostring(row[col.key]==nil and "" or row[col.key]) end
      ui:_paint(cell,"TextColor3",c.selected[row] and "ink" or "text")
      if col.render then call(col.render,cell,row[col.key],row,col) end
@@ -7025,7 +7105,12 @@ do
      end)
     end
    end})
-  layoutHeaders();return c
+  local function fitHeader()
+   header.Size=size(-math.max(5,(c.list.Scroll.ScrollBarThickness or 0)+2),28);layoutHeaders()
+  end
+  header:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutHeaders)
+  c.list.Scroll:GetPropertyChangedSignal("ScrollBarThickness"):Connect(fitHeader)
+  fitHeader();return c
  end
  function Panel:TreeView(nodes,callback,options)
   options=options or {};local ui=self.ui;local expanded={};local rows={};local c={nodes=nodes or {},query=""}
@@ -7074,7 +7159,7 @@ do
   c.list=self:VirtualList(rows,{height=options.height or 200,rowHeight=options.rowHeight,format=function() return "" end,
    onSelect=function(item) local n=item.node;c.selected=n;if n.children then expanded[n]=not expanded[n];refresh() else refresh();call(callback,n) end end,
    render=function(entry,item)
-    entry.node=item.node;local n=item.node;local indent=math.min(item.depth,10)*12+10
+    entry.node=item.node;local n=item.node;local indent=math.min(math.min(item.depth,10)*12+10,math.max(10,math.floor(entry.button.Parent.AbsoluteSize.X*.45)-24))
     if not entry.treeLabel then
      entry.treeArrow=ui:CreateGlyph(entry.button,nil,{size=14});entry.treeIcon=ui:CreateGlyph(entry.button,nil,{size=15,required=false})
      entry.treeLabel=ui:_text(entry.button,"",{TextXAlignment=Enum.TextXAlignment.Left})
@@ -7114,7 +7199,7 @@ do
   lane:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(canvas)
   function c:SetEnabled(id,enabled)
    local item=self.items[id];if not item then return false end;item.disabled=enabled==false
-   local b=self.buttons[id];b.AutoButtonColor=not item.disabled;b.Selectable=not item.disabled;ui:_paint(b,"TextColor3",item.disabled and "muted" or "text");return true
+   local b=self.buttons[id];b.AutoButtonColor=false;b.Selectable=not item.disabled;b.Interactable=not item.disabled;ui:_paint(b,"TextColor3",item.disabled and "muted" or item.checked and "ink" or "text");return true
   end
   function c:GetChecked(id) local a=self.items[id];return a and a.checked end
   function c:SetChecked(id,value,silent)
@@ -7133,13 +7218,23 @@ do
     elseif not self.items[id] then
      local label=tostring(a.text or a.label or a[1] or "");local only=a.iconOnly==true and a.icon~=nil
      local width=only and 30 or math.max(52,#label*8+(a.icon and 28 or 16)+(a.children and 14 or 0))
-     local b=ui:_button(scroll,label,{Size=offset(width,28),LayoutOrder=i});table.insert(built,b)
+     local b=ui:_button(scroll,label,{Size=offset(width,28),LayoutOrder=i,ClipsDescendants=true});table.insert(built,b)
      self.items[id]=a;self.buttons[id]=b
-     if a.icon then ui:BindIcon(b,a.icon,{only=only}) end
+     if a.icon or a.children then ui:BindIcon(b,a.icon,{only=only,trailing=a.children and 24 or 0}) end
+     local function fit()
+      local iconWidth=a.icon and ((ui.iconSize or 16)+6) or 0
+      local w=only and math.max(30,(ui.iconSize or 16)+12) or math.max(52,uxTextWidth(b,b.Text)+18+iconWidth+(a.children and 22 or 0))
+      b.Size=offset(w,28)
+     end
+     b:GetPropertyChangedSignal("TextSize"):Connect(fit)
+     b:GetPropertyChangedSignal("Font"):Connect(fit)
+     b:GetPropertyChangedSignal("Text"):Connect(fit)
+     ui.uxStripFits=ui.uxStripFits or {};ui.uxStripFits[b]=fit
+     b.Destroying:Connect(function() ui.uxStripFits[b]=nil end);fit()
      if a.children then
       local arrow=ui:CreateGlyph(b,"chevron-down",{position=UDim2.new(1,-10,.5,0),size=12})
       if only then arrow.frame.Visible=false end
-      local binding=ui.iconBindings and ui.iconBindings[b];if binding and binding.label then binding.label.Size=UDim2.new(1,-(ui.iconSize or 16)-28,1,0) end
+      
      end
      if a.tooltip or only then ui:Tooltip(b,a.tooltip or label) end
      if a.disabled then self:SetEnabled(id,false) elseif a.checked~=nil then self:SetChecked(id,a.checked,true) end
@@ -7509,7 +7604,7 @@ do
    if s.Font~=nil then set(self,t,"Font",s.Font) end
   end
   if s.IconColor then for _,child in ipairs(obj:GetDescendants()) do if child:IsA("ImageLabel") then set(self,child,"ImageColor3",color(s.IconColor)) end end end
-  if s.BorderRadius~=nil then
+  if s.BorderRadius~=nil and not obj:IsA("ScrollingFrame") then
    local corner=obj:FindFirstChildOfClass("UICorner")
    if not corner then corner=make("UICorner",{CornerRadius=UDim.new(0,0)},obj);table.insert(self.created,corner) end
    set(self,corner,"CornerRadius",UDim.new(0,bounded(s.BorderRadius,0,0,32)))
@@ -8579,6 +8674,220 @@ do
   local d=diag(self);d.uiTransitions=0
   for _ in pairs(self.uiMotion or {}) do d.uiTransitions=d.uiTransitions+1 end;return d
  end
+end
+
+-- v3.6.0: visual consistency, content sizing and on-demand inspection.
+do
+ NExisUI.VERSION="3.6.0"
+ local function assign(obj,key,value)
+  if obj[key]~=value then obj[key]=value end
+ end
+ local function fitWidth(parent,desired)
+  local w=parent.AbsoluteSize.X
+  return math.max(1,math.min(desired,w>0 and math.floor(w) or desired))
+ end
+ local function refit(ui)
+  for obj,fn in pairs(ui.uxStripFits or {}) do if obj.Parent then fn() end end
+ end
+ local function track(ui,obj,fn,signals)
+  ui.uxStripFits=ui.uxStripFits or {};ui.uxStripFits[obj]=fn
+  obj.Destroying:Connect(function() ui.uxStripFits[obj]=nil end)
+  for _,k in ipairs(signals or {}) do obj:GetPropertyChangedSignal(k):Connect(fn) end
+  fn()
+ end
+ -- Button rows remain full width for layout; only the actionable surface is content-sized.
+ local previousButton=Panel.Button
+ function Panel:Button(text,callback,style,icon)
+  local b,h=previousButton(self,text,callback,style,icon)
+  local cfg=type(style)=="table" and style or {}
+  local row=b.Parent;local ui=self.ui
+  b.ClipsDescendants=true
+  local function resize()
+   if not b.Parent or not row.Parent then return end
+   local mode=cfg.Width or ui.buttonWidthMode or "Fit"
+   local align=cfg.Align or "Left"
+   local binding=ui.iconBindings and ui.iconBindings[b]
+   local iconSpace=binding and binding.name and ui.iconsEnabled~=false and (binding.size or ui.iconSize or 16)+8 or 0
+   local padding=bounded(cfg.HorizontalPadding,12,4,32)
+   local desired=math.max(bounded(cfg.MinWidth,84,24,640),uxTextWidth(b,b.Text)+padding*2+iconSpace)
+   desired=math.min(desired,bounded(cfg.MaxWidth,320,24,2000))
+   if type(mode)=="number" then desired=bounded(mode,desired,24,3000) end
+   local w=fitWidth(row,desired)
+   if cfg.Height==nil then
+    local height=math.max(30,b.TextSize+12)
+    if row.Size.Y.Offset~=height then row.Size=size(-5,height) end
+   end
+   local x=align=="Right" and 1 or align=="Center" and .5 or 0
+   assign(b,"AnchorPoint",Vector2.new(x,0))
+   assign(b,"Position",UDim2.new(x,0,0,0))
+   assign(b,"Size",mode=="Fill" and UDim2.fromScale(1,1) or UDim2.new(0,w,1,0))
+  end
+  row:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+  track(ui,b,resize,{"Text","TextSize","Font"})
+  return b,h
+ end
+ function NExisUI:SetButtonWidthMode(mode)
+  if mode~="Fit" and mode~="Fill" then return false,"Expected Fit or Fill" end
+  self.buttonWidthMode=mode;refit(self);return true
+ end
+ function NExisUI:GetButtonWidthMode() return self.buttonWidthMode or "Fit" end
+ local previousIcons=NExisUI._refreshIcons
+ function NExisUI:_refreshIcons(...) local r=previousIcons(self,...);refit(self);return r end
+ local previousFont=NExisUI.SetFontScale
+ function NExisUI:SetFontScale(...) local r=previousFont(self,...);refit(self);return r end
+ -- Rounded outer surfaces need their own safe child geometry, not just UICorner.
+ function Panel:_layoutUXChrome()
+  if self.destroyed or not self.frame.Parent or not self.header then return end
+  local a=self.ui.appearance or APPEARANCE_DEFAULT
+  local c=self.customChrome or {}
+  local header=self.header.Parent
+  local radius=a.panelRadius or 0
+  local entry=self.ui.appearanceObjects and self.ui.appearanceObjects[self.frame]
+  if entry and entry.corner and entry.corner.Parent then radius=entry.corner.CornerRadius.Offset end
+  local w=math.max(1,self.frame.AbsoluteSize.X)
+  local safe=math.min(uxInset(radius,a.borderWidth),math.floor(w/5))
+  local right=math.max(3,safe+2)
+  local titleBar=c.TitleBar~=false
+  local canDock=titleBar and c.Dockable~=false and self.dockable~=false
+  local controls={{self.collapse,titleBar},{self.dockButton,canDock and w>=128+safe*2},
+   {self.pinButton,canDock and w>=184+safe*2},{self.detachButton,canDock and w>=224+safe*2}}
+  local total=right
+  for _,item in ipairs(controls) do
+   local b,show=item[1],item[2]
+   if b then
+    assign(b,"Visible",show);assign(b,"Selectable",show)
+    if show then
+     total=total+28
+     assign(b,"Position",UDim2.new(1,-total,0,3));assign(b,"Size",offset(28,26))
+     total=total+4
+    end
+   end
+  end
+  assign(self.header,"Position",offset(safe,0))
+  assign(self.header,"Size",size(-math.min(w-1,total+safe+2),HEADER))
+  -- A transparent header is intentional for rounded docks. It avoids a second
+  -- independently rounded surface painting through the outer radius.
+  local he=self.ui.appearanceObjects and self.ui.appearanceObjects[header]
+  if he then
+   he.customInvisible=radius>0 or c.Background==false
+   self.ui:_applyAppearanceObject(header,he)
+  end
+  local floating=self.side=="floating" and not self.collapsed
+  local grip=floating and c.Resizable~=false and self.resizable~=false
+  assign(self.grip,"Visible",grip);assign(self.grip,"Selectable",grip)
+  assign(self.grip,"Size",offset(24,22))
+  local gripInset=math.max(2,safe)
+  assign(self.grip,"Position",UDim2.new(1,-gripInset,1,-gripInset))
+  local top=titleBar and HEADER or 0
+  local bottom=grip and 24+gripInset or safe
+  local surface=self.nativeCanvas or self.body
+  assign(surface,"Position",offset(0,top))
+  assign(surface,"Size",UDim2.new(1,0,1,-top-bottom))
+ end
+ local previousPanelRefresh=Panel._refresh
+ function Panel:_refresh() previousPanelRefresh(self);self:_layoutUXChrome() end
+ local previousDock=Tab.Dock
+ function Tab:Dock(...)
+  local p=previousDock(self,...)
+  p.frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() p:_layoutUXChrome() end)
+  p:_layoutUXChrome();return p
+ end
+ local previousPanelChrome=Panel.SetChrome
+ function Panel:SetChrome(...) local r=previousPanelChrome(self,...);self:_layoutUXChrome();return r end
+ local previousChrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome(...)
+  local r=previousChrome(self,...)
+  if self.resizeGrip and self.resizeGrip.Parent then
+   assign(self.resizeGrip,"Position",UDim2.new(1,-27,0,1))
+   assign(self.resizeGrip,"Size",offset(24,23))
+  end
+  return r
+ end
+ local previousAppearance=NExisUI._applyAppearance
+ function NExisUI:_applyAppearance()
+  previousAppearance(self)
+  for _,tab in ipairs(self.tabs or {}) do for _,p in ipairs(tab.panels) do p:_layoutUXChrome() end end
+  refit(self)
+ end
+ -- Contrast uses linear-light sRGB per WCAG, not gamma-coded RGB averages.
+ local function lum(c)
+  local function f(v) return v<=.04045 and v/12.92 or ((v+.055)/1.055)^2.4 end
+  return .2126*f(c.R)+.7152*f(c.G)+.0722*f(c.B)
+ end
+ function NExisUI.ContrastRatio(a,b)
+  local x,y=lum(a),lum(b)
+  return (math.max(x,y)+.05)/(math.min(x,y)+.05)
+ end
+ function NExisUI:GetThemeContrast()
+  local out={}
+  for _,pair in ipairs({{"text","panel"},{"text","field"},{"text","toolbar"},{"muted","panel"},{"muted","field"},{"muted","toolbar"},{"ink","accent"}}) do
+   local ratio=NExisUI.ContrastRatio(self.palette[pair[1]],self.palette[pair[2]])
+   table.insert(out,{Foreground=pair[1],Background=pair[2],Ratio=ratio,Pass=ratio>=4.5})
+  end
+  return out
+ end
+ function NExisUI:AuditVisuals(options)
+  options=options or {};local report={Issues={},Counts={},Scanned=0,Contrast=self:GetThemeContrast()}
+  local limit=math.floor(bounded(options.MaxIssues,200,1,2000))
+  local function issue(code,obj,message)
+   report.Counts[code]=(report.Counts[code] or 0)+1
+   if #report.Issues<limit then table.insert(report.Issues,{Code=code,Object=obj,Message=message}) end
+  end
+  local function visible(obj)
+   local p=obj
+   while p and p~=self.root do
+    if p:IsA("GuiObject") and p.Visible==false then return false end
+    p=p.Parent
+   end
+   return p==self.root
+  end
+  local function overflow(obj,parent)
+   local a,b,c,d=obj.AbsolutePosition,obj.AbsoluteSize,parent.AbsolutePosition,parent.AbsoluteSize
+   return a.X<c.X-1 or a.Y<c.Y-1 or a.X+b.X>c.X+d.X+1 or a.Y+b.Y>c.Y+d.Y+1
+  end
+  for _,obj in ipairs(self.root:GetDescendants()) do
+   if obj:IsA("GuiObject") and obj.AbsoluteSize and visible(obj) then
+    report.Scanned=report.Scanned+1
+    local s=obj.AbsoluteSize;local parent=obj.Parent
+    if s.X<=0 or s.Y<=0 then issue("ZeroSize",obj,"Visible object has no area") end
+    if obj:IsA("GuiButton") and obj.BackgroundTransparency<1 and math.min(s.X,s.Y)<24 and s.X>0 and s.Y>0 then
+     issue("SmallTarget",obj,"Visible button below suggested 24px target")
+    end
+    if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+     if obj.TextTransparency~=1 and obj.Text and obj.Text~="" and obj.TextFits==false then
+      issue("TextOverflow",obj,"Text does not fit; inspect truncation and tooltip")
+     end
+    end
+    if parent and parent:IsA("GuiObject") and not parent:IsA("ScrollingFrame") and parent.ClipsDescendants and
+     parent.AbsoluteSize and overflow(obj,parent) then
+     issue("ClippedChild",obj,"Object extends beyond its immediate clipping parent")
+    end
+    if obj.GetChildren then
+     local corners,strokes=0,0
+     for _,child in ipairs(obj:GetChildren()) do
+      if child:IsA("UICorner") then corners=corners+1 elseif child:IsA("UIStroke") and child.ApplyStrokeMode==Enum.ApplyStrokeMode.Border then strokes=strokes+1 end
+     end
+     if corners>1 or strokes>1 then issue("DuplicateModifier",obj,"Multiple corners or border strokes") end
+    end
+   end
+  end
+  for _,p in ipairs(report.Contrast) do if not p.Pass then issue("Contrast",nil,p.Foreground.."/"..p.Background..": "..string.format("%.2f:1",p.Ratio)) end end
+  return report
+ end
+ local previousNew=NExisUI.new
+ function NExisUI.new(opts)
+  local ui=previousNew(opts)
+  if type(opts)=="table" and opts.buttonWidthMode then ui:SetButtonWidthMode(opts.buttonWidthMode) end
+  return ui
+ end
+ local previousCleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  local result=previousCleanup(self)
+  if self.uxStripFits then table.clear(self.uxStripFits) end
+  return result
+ end
+ local previousCaps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=previousCaps(self);c.ContentSizedActions=true;c.VisualAudit=true;return c end
 end
 
 return NExisUI
