@@ -1,4 +1,4 @@
--- NExisUI v3.4.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.5.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -576,7 +576,8 @@ function Panel:Toggle(text, default, callback)
 		local changed=v~=self.value;self.value=v
 		ui:_paint(b,"BackgroundColor3",v and "accent" or "field")
 		ui:_paint(knob,"BackgroundColor3",v and "ink" or "muted")
-		knob.Position=offset(v and 27 or 3,3)
+		local goal=offset(v and 27 or 3,3)
+		if ui._motionControl then ui:_motionControl(knob,{Position=goal},silent or not changed) else knob.Position=goal end
 		if changed and not silent then call(callback,v) end
 		return self
 	end
@@ -908,6 +909,7 @@ function Tab:_syncRail()
 					p.peek=not p.peek
 					if p.peek then p.x=119;p.y=4;self.ui:_raise(p) end
 					self:_layout()
+                    if p.peek and self.ui._motionDock then self.ui:_motionDock(p,"Dock") end
 				end)
 			end
 			b.LayoutOrder=count
@@ -944,7 +946,11 @@ function Tab:_layout()
 					if not b then
 						b=self.ui:_button(view.tabs,p.title,{Size=offset(math.clamp(#p.title*8+18,68,150),25)})
 						view.buttons[id]=b
-						b.Activated:Connect(function() node.active=id;self:_layout() end)
+						b.Activated:Connect(function()
+                            local changed=node.active~=id
+                            node.active=id;self:_layout()
+                            if changed and self.ui._motionStack then self.ui:_motionStack(p) end
+                        end)
                         b.InputBegan:Connect(function(input)
                             if self.ui.stackTabDrag and starts(input) then local panel=self.byId[id];if panel then panel:_drag(input) end end
                         end)
@@ -1440,6 +1446,7 @@ function NExisUI:Modal(title,message,actions)
 		local b=self:_button(buttons,a.text or "OK",{LayoutOrder=i,Size=UDim2.new(1/#options,-5,1,0)},i==1 and "accent" or "field")
 		b.Activated:Connect(function() close();call(a.callback) end)
 	end
+	if self._motionModal then self:_motionModal(shade,modal) end
 	return close
 end
 function NExisUI:ContextMenu(target,actions)
@@ -1558,29 +1565,7 @@ function Panel:_measure()
 	local d=DENSITY[self.ui.density or "Normal"]
 	self.body.CanvasSize=offset(0,self.list.AbsoluteContentSize.Y+d.padding*2)
 end
-local designButton=NExisUI._button
-function NExisUI:_button(parent,text,props,token)
-	local obj=designButton(self,parent,text,props,token)
-	if obj.BackgroundTransparency<1 then
-		local idle=obj.BackgroundTransparency
-		local function currentIdle()
-			local e=self.appearanceObjects and self.appearanceObjects[obj]
-			return e and e.idle or idle
-		end
-		local animation
-		obj.MouseEnter:Connect(function()
-			if self.motionEnabled==false then return end
-			if animation then animation:Cancel() end
-			animation=game:GetService("TweenService"):Create(obj,TweenInfo.new(.12),{BackgroundTransparency=math.min(.95,currentIdle()+.10)})
-			animation:Play()
-		end)
-		obj.MouseLeave:Connect(function()
-			if animation then animation:Cancel() end
-			obj.BackgroundTransparency=currentIdle()
-		end)
-	end
-	return obj
-end
+-- Visual button feedback is installed by the 3.5 motion system.
 function NExisUI:SetAnimations(enabled) self.motionEnabled=enabled~=false end
 local designPaint=NExisUI._paint
 function NExisUI:_paint(obj,property,token)
@@ -5507,7 +5492,9 @@ do
   self.closed=true
   if self.ui.controlPopup==self then self.ui.controlPopup=nil end
   for _,c in ipairs(self.connections) do c:Disconnect() end;table.clear(self.connections)
-  if self.frame.Parent then discard(self.ui,self.frame) end
+  if self.frame.Parent then
+   if not self.ui._motionClosePopup or not self.ui:_motionClosePopup(self,reason) then discard(self.ui,self.frame) end
+  end
   call(self.options.OnClose,reason or "closed")
  end
  function Popup:_highlight()
@@ -5594,6 +5581,7 @@ do
    self.rows[i]=r
   end
   self.contentHeight=math.max(28,y);self.scroll.CanvasPosition=Vector2.new(0,0);self:_position();self:_highlight()
+  if ui._motionPopup then ui:_motionPopup(self) end
  end
  function NExisUI:ClosePopup(reason)
   if self.controlPopup then self.controlPopup:Close(reason) end
@@ -6513,7 +6501,9 @@ do
  function Group:GetSubTabs() return table.clone and table.clone(self.children) or {table.unpack(self.children)} end
  function Group:SetExpanded(value)
   if self.destroyed then return false end
-  self.expanded=value==true;self.ui:_applyChrome();return self
+  local changed=self.expanded~=(value==true)
+  self.expanded=value==true;self.ui:_applyChrome()
+  if changed and self.ui._motionSidebar then self.ui:_motionSidebar(self) end;return self
  end
  function Group:IsExpanded() return self.expanded end
  function Group:SetPinned(value)
@@ -8141,6 +8131,454 @@ do
  end
  local caps=NExisUI.GetCapabilities
  function NExisUI:GetCapabilities() local c=caps(self);c.UpdateScheduler=true;c.ExtendedDiagnostics=true;return c end
+end
+
+
+-- v3.5.0: local motion profiles and built-in UI transitions.
+do
+ NExisUI.VERSION="3.5.0"
+ local effects={"Page","Window","Popup","PopupExit","Dialog","Dock","Stack","Sidebar","Toast","ToastExit","Hover","Press","Toggle"}
+ local default={
+  Page={Duration=.24,Distance=36,Opacity=.88,Direction="Auto",Mode="SlideFade"},
+  Window={Duration=.24,Distance=24,Opacity=.92,Direction="Down",Mode="SlideFade"},
+  Popup={Duration=.16,Distance=12,Opacity=.68,Direction="Up",Mode="SlideFade"},
+  PopupExit={Duration=.12,Distance=8,Opacity=.85,Direction="Up",Mode="SlideFade"},
+  Dialog={Duration=.22,Distance=24,Opacity=.9,Direction="Down",Mode="SlideFade"},
+  Dock={Duration=.18,Distance=14,Opacity=.55,Direction="Up",Mode="SlideFade"},
+  Stack={Duration=.18,Distance=18,Opacity=.65,Direction="Right",Mode="SlideFade"},
+  Sidebar={Duration=.16,Distance=10,Opacity=.68,Direction="Left",Mode="SlideFade"},
+  Toast={Duration=.23,Distance=50,Opacity=.85,Direction="Right",Mode="SlideFade"},
+  ToastExit={Duration=.16,Distance=40,Opacity=.9,Direction="Right",Mode="SlideFade"},
+  Hover={Duration=.12,Distance=0,Opacity=.085,Direction="Auto",Mode="Fade"},
+  Press={Duration=.075,Distance=0,Opacity=.17,Direction="Auto",Mode="Fade"},
+  Toggle={Duration=.15,Distance=0,Opacity=0,Direction="Auto",Mode="Slide"},
+ }
+ local modes={None=true,Slide=true,Fade=true,SlideFade=true}
+ local directions={Auto=true,Left=true,Right=true,Up=true,Down=true}
+ local easing={
+  Linear=function(t) return t end,
+  InQuad=function(t) return t*t end,
+  OutQuad=function(t) return 1-(1-t)^2 end,
+  InOutQuad=function(t) return t<.5 and 2*t*t or 1-(-2*t+2)^2/2 end,
+  OutCubic=function(t) return 1-(1-t)^3 end,
+  InOutCubic=function(t) return t<.5 and 4*t^3 or 1-(-2*t+2)^3/2 end,
+  OutExpo=function(t) return t==1 and 1 or 1-2^(-10*t) end,
+  InOutSine=function(t) return -(math.cos(math.pi*t)-1)/2 end,
+  OutBack=function(t) return 1+2.70158*(t-1)^3+1.70158*(t-1)^2 end,
+ }
+ local function profile(name)
+  local out={Enabled=name~="Off",Speed=1}
+  for _,kind in ipairs(effects) do
+   local c=copyDict(default[kind]);c.Enabled=true;c.Easing="OutCubic";c.Delay=0
+   if name=="Quick" then c.Duration=c.Duration*.6;c.Distance=c.Distance*.65
+   elseif name=="Subtle" then c.Distance=c.Distance*.4;c.Opacity=c.Opacity*.65
+   elseif name=="Fade" and kind~="Toggle" then c.Mode="Fade";c.Distance=0 end
+   out[kind]=c
+  end
+  return out
+ end
+ local function cloneConfig(c)
+  local out={Enabled=c.Enabled,Speed=c.Speed}
+  for _,kind in ipairs(effects) do out[kind]=copyDict(c[kind]) end
+  return out
+ end
+ local function options(ui) return ui.motionOptions or profile("Smooth") end
+ local function config(ui,kind,override)
+  if not ui.motionReady or ui.motionSuspended or ui.motionEnabled==false or ui.unloaded or ui.releaseClosing or ui.frameworkClosing then return end
+  local m=options(ui);local c=m[kind]
+  if override then c=copyDict(c);for k,v in pairs(override) do c[k]=v end end
+  if m.Enabled==false or not c or not c.Enabled or c.Mode=="None" or (c.Duration==0 and c.Delay==0) then return end
+  return c,m.Speed
+ end
+ local function alive(obj) return obj and obj.Parent~=nil end
+ local function finish(ui,key)
+  local record=ui.uiMotion and ui.uiMotion[key]
+  if record and record.animation then record.animation:Finish() end
+ end
+ local function finishAll(ui,kind)
+  local records={};for _,r in pairs(ui.uiMotion or {}) do if not kind or r.kind==kind then table.insert(records,r) end end
+  for _,r in ipairs(records) do if r.animation then r.animation:Finish() end end
+ end
+ local function clearTints(ui)
+  for b,obj in pairs(ui.motionTints or {}) do if alive(obj) then discard(ui,obj) end;ui.motionTints[b]=nil end
+ end
+ local function ratio(c,t)
+  if t<=0 then return 0 elseif t>=1 then return 1 end
+  local fn=type(c.Easing)=="function" and c.Easing or easing[c.Easing] or easing.OutCubic
+  local ok,v=pcall(fn,t)
+  return ok and math.clamp(finite(v,t),-.5,1.5) or t
+ end
+ local function run(ui,key,kind,owner,c,speed,apply,done)
+  finish(ui,key)
+  local record={kind=kind,key=key,owner=owner};ui.uiMotion=ui.uiMotion or {};ui.uiMotion[key]=record
+  local function complete(state)
+   if ui.uiMotion[key]~=record then return end
+   ui.uiMotion[key]=nil
+   call(done,state)
+  end
+  record.animation=ui:_startAnimation(record,function(t) apply(ratio(c,t),t) end,{
+   Duration=c.Duration/speed,Delay=c.Delay/speed,Easing="Linear",OnComplete=complete
+  },owner)
+  return record
+ end
+ local function shifted(base,x,y)
+  return UDim2.new(base.X.Scale,base.X.Offset+x,base.Y.Scale,base.Y.Offset+y)
+ end
+ local function delta(c,forward,vertical)
+  local d=c.Direction
+  if d=="Auto" then if vertical then d=forward==false and "Up" or "Down" else d=forward==false and "Left" or "Right" end end
+  if d=="Left" then return -c.Distance,0 elseif d=="Right" then return c.Distance,0
+  elseif d=="Up" then return 0,-c.Distance else return 0,c.Distance end
+ end
+ local function overlay(ui,parent,color,block)
+  local cover=make("Frame",{Name="NExisUIMotionCover",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+   ZIndex=10000,Active=block==true,Selectable=false},parent)
+  ui:_paint(cover,"BackgroundColor3",color or "background")
+  local corner=parent:FindFirstChildOfClass("UICorner");if corner then make("UICorner",{CornerRadius=corner.CornerRadius},cover) end
+  return cover
+ end
+ -- Transform a content frame within its existing clipped container.
+ -- The cover is a themed fade-to-surface (not CanvasGroup alpha); no cached texture.
+ local function reveal(ui,key,kind,surface,moving,forward,exit,onDone,block)
+  finish(ui,key)
+  local c,speed=config(ui,kind)
+  if not c or not alive(surface) then call(onDone);return false end
+  local slide=(c.Mode=="Slide" or c.Mode=="SlideFade") and moving and alive(moving)
+  local fade=c.Mode=="Fade" or c.Mode=="SlideFade"
+  local base=slide and moving.Position or nil
+  local x,y=delta(c,forward,kind=="Page" and ui.appearance and ui.appearance.navigation~="Top");if not slide then x,y=0,0 end
+  local cover=(fade or block) and overlay(ui,surface,"background",block) or nil
+  -- A motion cover attached to a ScrollingFrame must follow its canvas.
+  if cover and surface:IsA("ScrollingFrame") then cover.Position=offset(surface.CanvasPosition.X,surface.CanvasPosition.Y);cover.Size=offset(surface.AbsoluteSize.X,surface.AbsoluteSize.Y) end
+  if not exit and slide then moving.Position=shifted(base,x,y) end
+  if cover then cover.BackgroundTransparency=fade and (exit and 1 or 1-c.Opacity) or 1 end
+  run(ui,key,kind,surface,c,speed,function(t)
+   local amount=exit and t or 1-t
+   if slide and alive(moving) then moving.Position=shifted(base,x*amount,y*amount) end
+   if alive(cover) then cover.BackgroundTransparency=fade and math.clamp(1-c.Opacity*amount,0,1) or 1 end
+  end,function(state)
+   if slide and alive(moving) then moving.Position=base end
+   if alive(cover) then discard(ui,cover) end
+   if state~="cancelled" then call(onDone) end
+  end)
+  return true
+ end
+ function NExisUI:GetMotionOptions() return cloneConfig(options(self)) end
+ function NExisUI:GetMotionEffects() return {table.unpack(effects)} end
+ function NExisUI:GetMotionProfiles() return {"Smooth","Quick","Subtle","Fade","Off"} end
+ function NExisUI:GetMotionProfile() return self.motionProfile or "Smooth" end
+ function NExisUI:GetMotionEasings() return {"Linear","InQuad","OutQuad","InOutQuad","OutCubic","InOutCubic","OutExpo","InOutSine","OutBack"} end
+ function NExisUI:SetMotionOptions(patch)
+  if type(patch)~="table" or self.unloaded then return false,"Invalid motion options" end
+  local nextOptions=cloneConfig(options(self))
+  for k,v in pairs(patch) do
+   if k=="Enabled" then if type(v)~="boolean" then return false,"Enabled must be boolean" end;nextOptions.Enabled=v
+   elseif k=="Speed" then if not finite(v,nil) or v<.1 or v>4 then return false,"Speed must be 0.1–4" end;nextOptions.Speed=v
+   elseif nextOptions[k] then
+    if type(v)~="table" then return false,"Expected effect table" end
+    local c=nextOptions[k]
+    for key,value in pairs(v) do
+     local valid=false
+     if key=="Enabled" then valid=type(value)=="boolean"
+     elseif key=="Mode" then valid=modes[value]==true
+     elseif key=="Direction" then valid=directions[value]==true
+     elseif key=="Easing" then valid=type(value)=="function" or easing[value]~=nil
+     elseif key=="Duration" then valid=finite(value,nil)~=nil and value>=0 and value<=2
+     elseif key=="Delay" then valid=finite(value,nil)~=nil and value>=0 and value<=1
+     elseif key=="Distance" then valid=finite(value,nil)~=nil and value>=0 and value<=180
+     elseif key=="Opacity" then valid=finite(value,nil)~=nil and value>=0 and value<=1 end
+     if not valid then return false,"Invalid "..k.."."..tostring(key) end;c[key]=value
+    end
+   else return false,"Unknown motion option: "..tostring(k) end
+  end
+  finishAll(self);clearTints(self);self.motionOptions=nextOptions;self.motionProfile="Custom"
+  if patch.Enabled~=nil then self:SetAnimations(patch.Enabled) end
+  self:Emit("motion.changed",self:GetMotionOptions());return true
+ end
+ function NExisUI:SetMotionProfile(name)
+  if not table.find(self:GetMotionProfiles(),name) then return false,"Unknown motion profile" end
+  finishAll(self);clearTints(self);self.motionOptions=profile(name);self.motionProfile=name;self:SetAnimations(name~="Off")
+  self:Emit("motion.changed",self:GetMotionOptions());return true
+ end
+ function NExisUI:SetMotionEffect(kind,settings) return self:SetMotionOptions({[kind]=settings}) end
+ function NExisUI:FinishMotion(kind) finishAll(self,kind);return self end
+ local priorAnimations=NExisUI.SetAnimations
+ function NExisUI:SetAnimations(enabled)
+  if self.motionOptions then self.motionOptions.Enabled=enabled~=false;if enabled~=false and self.motionProfile=="Off" then self.motionProfile="Custom" end end
+  if enabled==false then finishAll(self);clearTints(self) end
+  priorAnimations(self,enabled)
+  if self.motionReady then self:Emit("motion.changed",self:GetMotionOptions()) end
+ end
+ local priorNew=NExisUI.new
+ function NExisUI.new(opts)
+  local ui=priorNew(opts)
+  ui.motionOptions=profile("Smooth");ui.motionProfile="Smooth";ui.motionOptions.Enabled=ui.motionEnabled~=false;ui.motionReady=true;ui.uiMotion={}
+  ui:_connect(UIS.WindowFocusReleased,function() finishAll(ui,"Hover");finishAll(ui,"Press");clearTints(ui) end)
+  local m=opts and opts.motion
+  if m==false then ui:SetAnimations(false)
+  elseif type(m)=="string" then local ok,err=ui:SetMotionProfile(m);if not ok then ui:Unload();error(err) end
+  elseif type(m)=="table" then local ok,err=ui:SetMotionOptions(m);if not ok then ui:Unload();error(err) end end
+  if not opts or opts.motionEntrance~=false then task.defer(function() if not ui.unloaded then ui:PlayEntrance() end end) end
+  return ui
+ end
+ function NExisUI:PlayEntrance()
+  if not self.visible or self.gesture or self.interactionGesture or not self.current then return false end
+  finish(self,self.current.page)
+  return reveal(self,self.main,"Window",self.main,self.current.page,true,false)
+ end
+ -- Do not animate background layout passes or move the dock tree itself.
+ local select=NExisUI.SelectTab
+ function NExisUI:SelectTab(tab)
+  local before=self.current
+  local candidate=type(tab)=="string" and self:GetTab(tab) or tab
+  if candidate~=before and before then finish(self,before.page);finish(self,self.main) end
+  local ok=select(self,tab)
+  local after=self.current
+  if ok and before and after and before~=after and self.visible then
+   local a,b=table.find(self.tabs,before) or 1,table.find(self.tabs,after) or 1
+   reveal(self,after.page,"Page",after.page,after.page,b>=a,false)
+  end
+  return ok
+ end
+ local visible=NExisUI.SetVisible
+ function NExisUI:SetVisible(value)
+  local desired=value==true
+  if self.visible==desired or not self.motionReady then return visible(self,value) end
+  finish(self,self.main);finishAll(self,"PopupExit")
+  if self.current then finish(self,self.current.page) end
+  local c=config(self,"Window")
+  local page=self.current and self.current.page
+  local result=visible(self,value)
+  if not c or not alive(self.main) then return result end
+  if desired then reveal(self,self.main,"Window",self.main,page,true,false)
+  else
+   -- Logical hide, focus, popup closing and detached dock state are synchronous.
+   -- Only the clipped main surface remains visible during its exit.
+   self.main.Visible=true
+   local original=self.main.Interactable
+   pcall(function() self.main.Interactable=false end)
+   reveal(self,self.main,"Window",self.main,page,true,true,function()
+    if alive(self.main) then self.main.Visible=self.visible;pcall(function() self.main.Interactable=original end) end
+   end,true)
+  end
+  return result
+ end
+ local maximize=NExisUI.ToggleMaximized
+ function NExisUI:ToggleMaximized(...)
+  finish(self,self.main);if self.current then finish(self,self.current.page) end
+  local before=self.maximized~=nil;local result=maximize(self,...)
+  if self.visible and before~=(self.maximized~=nil) and self.current then
+   reveal(self,self.main,"Window",self.main,self.current.page,true,false)
+  end
+  return result
+ end
+ -- Finish visual offsets before gestures, layout import, or chrome/viewport changes.
+ local begin=NExisUI._begin
+ function NExisUI:_begin(...)
+  finish(self,self.main);if self.current then finish(self,self.current.page) end
+  finishAll(self,"Dock");finishAll(self,"Stack");finishAll(self,"Sidebar")
+  return begin(self,...)
+ end
+ local drag=Panel._drag
+ function Panel:_drag(input)
+  finish(self.ui,self.ui.main);finish(self.ui,self.tab.page);finish(self.ui,self.body)
+  return drag(self,input)
+ end
+ local apply=NExisUI.ApplyLayout
+ function NExisUI:ApplyLayout(...)
+  finishAll(self);local prior=self.motionSuspended;self.motionSuspended=true
+  local packed=table.pack(pcall(apply,self,...));self.motionSuspended=prior
+  if not packed[1] then error(packed[2]) end;return table.unpack(packed,2,packed.n)
+ end
+ local chrome=NExisUI._applyChrome
+ function NExisUI:_applyChrome(...)
+  finishAll(self,"Dock");finishAll(self,"Stack");finishAll(self,"Sidebar");return chrome(self,...)
+ end
+ local fit=NExisUI._fit
+ function NExisUI:_fit(...)
+  finish(self,self.main);if self.current then finish(self,self.current.page) end
+  return fit(self,...)
+ end
+ function NExisUI:_motionPopup(p)
+  reveal(self,p.frame,"Popup",p.frame,p.scroll,#p.stack>0,false)
+ end
+ function NExisUI:_motionClosePopup(p,reason)
+  finish(self,p.frame)
+  if reason~="selection" and reason~="escape" and reason~="outside" and reason~="back" and reason~="closed" and reason~=nil then return false end
+  if not config(self,"PopupExit") then return false end
+  finishAll(self,"PopupExit")
+  p.frame.ZIndex=179;p.frame.Active=false;pcall(function() p.frame.Interactable=false end)
+  return reveal(self,p.frame,"PopupExit",p.frame,p.scroll,true,true,function() if alive(p.frame) then discard(self,p.frame) end end)
+ end
+ local popup=NExisUI.OpenPopup
+ function NExisUI:OpenPopup(...)
+  finishAll(self,"PopupExit");finish(self,self.main);if self.current then finish(self,self.current.page) end
+  return popup(self,...)
+ end
+ function NExisUI:_motionModal(shade,box)
+  reveal(self,shade,"Dialog",box,box,true,false)
+ end
+ local palette=NExisUI.OpenCommandPalette
+ function NExisUI:OpenCommandPalette(...)
+  local result=palette(self,...);local d=self.commandDialog
+  if d and d.results and alive(d.results.Parent) then self:_motionModal(d.frame,d.results.Parent) end
+  return result
+ end
+ function NExisUI:_motionDock(p,kind)
+  if not p.destroyed and p.body.Visible and p.frame.Visible and (p.external or self.current==p.tab) then
+   reveal(self,p.body,kind,p.frame,p.body,true,false)
+  end
+ end
+ function NExisUI:_motionStack(p)
+  self:_motionDock(p,"Stack")
+ end
+ function NExisUI:_motionSidebar(group)
+  if not group.expanded or self.appearance.navigation=="Top" or not self.visible then return end
+  for _,tab in ipairs(group.children) do
+   if tab.navRow and tab.navRow.Visible then
+    tab.navRow.ClipsDescendants=true
+    reveal(self,tab.navRow,"Sidebar",tab.navRow,tab.button,true,false)
+   end
+  end
+ end
+ local panelChrome=Panel.SetChrome
+ function Panel:SetChrome(...) finish(self.ui,self.body);return panelChrome(self,...) end
+ local collapse=Panel.SetCollapsed
+ function Panel:SetCollapsed(value)
+  local old=self.collapsed;local ui=self.ui;finish(ui,self.body)
+  local result=collapse(self,value)
+  if old and not self.collapsed then ui:_motionDock(self,"Dock") end
+  return result
+ end
+ function NExisUI:_motionControl(target,goals,silent)
+  local c,speed=config(self,"Toggle")
+  if not c or silent then finish(self,target);for k,v in pairs(goals) do target[k]=v end;return end
+  local prev=self.uiMotion and self.uiMotion[target]
+  if prev and prev.animation then prev.animation:Cancel() end
+  local start=target.Position;local goal=goals.Position
+  if not goal then return end
+  run(self,target,"Toggle",target,c,speed,function(t)
+   target.Position=UDim2.new(start.X.Scale+(goal.X.Scale-start.X.Scale)*t,start.X.Offset+(goal.X.Offset-start.X.Offset)*t,
+    start.Y.Scale+(goal.Y.Scale-start.Y.Scale)*t,start.Y.Offset+(goal.Y.Offset-start.Y.Offset)*t)
+  end,function(state) if alive(target) and state~="cancelled" then target.Position=goal end end)
+ end
+ -- Button feedback: a lazy noninteractive tint, never mutate style-owned colors.
+ local button=NExisUI._button
+ function NExisUI:_button(parent,text,props,token)
+  local b=button(self,parent,text,props,token)
+  if b.AutoButtonColor==false then return b end
+  b.AutoButtonColor=false
+  local hovered,pressed=false,false;local tint
+  local function feedback(kind)
+   local c,speed=config(self,kind)
+   if not c then
+    finish(self,b);if alive(tint) then discard(self,tint) end;tint=nil;if self.motionTints then self.motionTints[b]=nil end;return
+   end
+   if not alive(b) or b.Interactable==false then return end
+   local goal=(pressed or hovered) and c.Opacity or 0
+   if not alive(tint) then
+    if goal==0 then return end
+    tint=overlay(self,b,"text",false);tint.ZIndex=math.max(1,b.ZIndex+1)
+    self.motionTints=self.motionTints or {};self.motionTints[b]=tint
+   end
+   -- Cancel without snapping to the previous target to allow smooth reversal.
+   local prev=self.uiMotion and self.uiMotion[b];local from=tint.BackgroundTransparency
+   if prev and prev.animation then prev.animation:Cancel() end
+   if not alive(tint) then if goal==0 then return end;tint=overlay(self,b,"text",false);self.motionTints=self.motionTints or {};self.motionTints[b]=tint end
+   local obj=tint;obj.BackgroundTransparency=from
+   run(self,b,kind,b,c,speed,function(t) if alive(obj) then obj.BackgroundTransparency=math.clamp(from+(1-goal-from)*t,0,1) end end,
+    function(state) if alive(obj) and state~="cancelled" then obj.BackgroundTransparency=1-goal;if goal==0 then discard(self,obj);if tint==obj then tint=nil;if self.motionTints then self.motionTints[b]=nil end end end end end)
+  end
+  b.MouseEnter:Connect(function() hovered=true;feedback("Hover") end)
+  b.MouseLeave:Connect(function() hovered=false;pressed=false;feedback("Hover") end)
+  b.InputBegan:Connect(function(input) if starts(input) then pressed=true;feedback("Press") end end)
+  b.InputEnded:Connect(function(input) if starts(input) then pressed=false;feedback(hovered and "Hover" or "Press") end end)
+  b.Destroying:Connect(function() if self.motionTints then self.motionTints[b]=nil end end)
+  return b
+ end
+ -- Toast list row stays in layout while its contents slide into/out of the clipped slot.
+ function NExisUI:Notify(message,seconds)
+  if self.unloaded or self.releaseClosing then return end
+  local ui=self
+  local row=self:_frame(self.toasts,{Size=size(0,44),BackgroundTransparency=1,ClipsDescendants=true})
+  local box=self:_frame(row,{Size=UDim2.fromScale(1,1)},"panel")
+  self:_stroke(box);self:_text(box,message,{Position=offset(9,0),Size=size(-18,44),TextWrapped=true})
+  local handle={closed=false,Frame=row}
+  function handle:Dismiss()
+   if self.closed then return end;self.closed=true
+   if alive(row) then reveal(ui,row,"ToastExit",row,box,true,true,function() if alive(row) then discard(ui,row) end end) end
+  end
+  reveal(self,row,"Toast",row,box,true,false)
+  task.delay(math.max(.1,finite(seconds,3)),function() handle:Dismiss() end)
+  return handle
+ end
+ local cleanup=NExisUI._cleanup
+ function NExisUI:_cleanup()
+  self.motionSuspended=true;finishAll(self);clearTints(self)
+  local result=cleanup(self);self.uiMotion={};self.motionReady=false;return result
+ end
+ function Panel:MotionControls()
+  local ui=self.ui;local controls={};local selected="Page";local syncing=false
+  local function set(k,v) if not syncing then ui:SetMotionEffect(selected,{[k]=v}) end end
+  controls.enabled=self:Toggle("Enable animations",ui.motionEnabled~=false,function(v) if not syncing then ui:SetAnimations(v) end end)
+  local profiles=ui:GetMotionProfiles();table.insert(profiles,"Custom")
+  controls.profile=self:Dropdown("Motion preset",profiles,ui:GetMotionProfile(),function(v) if not syncing and v~="Custom" then ui:SetMotionProfile(v) end end)
+  controls.speed=self:Slider("Motion speed",.1,4,ui:GetMotionOptions().Speed,function(v) if not syncing then ui:SetMotionOptions({Speed=v}) end end,.1)
+  self:Separator()
+  controls.effect=self:Dropdown("Effect",ui:GetMotionEffects(),selected,function(v) selected=v;if controls.refresh then controls.refresh() end end)
+  controls.active=self:Checkbox("Effect enabled",true,function(v) set("Enabled",v) end)
+  controls.mode=self:Dropdown("Transition",{"None","Slide","Fade","SlideFade"},"SlideFade",function(v) set("Mode",v) end)
+  controls.direction=self:Dropdown("Slide origin",{"Auto","Left","Right","Up","Down"},"Auto",function(v) set("Direction",v) end)
+  local ease=ui:GetMotionEasings();table.insert(ease,"Custom")
+  controls.easing=self:Dropdown("Easing",ease,"OutCubic",function(v) if v~="Custom" then set("Easing",v) end end)
+  controls.duration=self:Slider("Duration (seconds)",0,2,.24,function(v) set("Duration",v) end,.01)
+  controls.delay=self:Slider("Delay (seconds)",0,1,0,function(v) set("Delay",v) end,.01)
+  controls.distance=self:Slider("Slide distance (px)",0,180,36,function(v) set("Distance",v) end,1)
+  controls.opacity=self:Slider("Fade / tint strength",0,1,.88,function(v) set("Opacity",v) end,.01)
+  function controls.refresh()
+   if self.destroyed then return end
+   syncing=true;local m=ui:GetMotionOptions();local c=m[selected]
+   controls.enabled:Set(m.Enabled,true);controls.profile:Set(ui:GetMotionProfile(),true);controls.speed:Set(m.Speed,true);controls.effect:Set(selected,true)
+   controls.active:Set(c.Enabled,true);controls.mode:Set(c.Mode,true);controls.direction:Set(c.Direction,true)
+   controls.easing:Set(type(c.Easing)=="function" and "Custom" or c.Easing,true)
+   controls.duration:Set(c.Duration,true);controls.delay:Set(c.Delay,true);controls.distance:Set(c.Distance,true);controls.opacity:Set(c.Opacity,true)
+   syncing=false
+  end
+  local sampleToggle=self:Toggle("Toggle preview",false,function() end)
+  local previewButton
+  previewButton=self:Button("Preview selected effect",function()
+   if selected=="Page" and ui.current then reveal(ui,ui.current.page,"Page",ui.current.page,ui.current.page,true,false)
+   elseif selected=="Window" and ui.current then reveal(ui,ui.main,"Window",ui.main,ui.current.page,true,false)
+   elseif selected=="Toast" or selected=="ToastExit" then ui:Notify("Motion preview",1)
+   elseif selected=="Dialog" then ui:Modal("Motion preview","Dialog transition",{{text="Close"}})
+   elseif selected=="Dock" or selected=="Stack" then reveal(ui,self.body,selected,self.frame,self.body,true,false)
+   elseif selected=="Popup" or selected=="PopupExit" then ui:OpenPopup(previewButton,{{text="Close preview"},{text="Submenu",children={{text="Close preview"}}}})
+   elseif selected=="Toggle" then sampleToggle:Set(not sampleToggle:Get())
+   elseif selected=="Sidebar" then
+    previewButton.Parent.ClipsDescendants=true
+    reveal(ui,previewButton.Parent,"Sidebar",previewButton.Parent,previewButton,true,false)
+   elseif selected=="Hover" or selected=="Press" then ui:Notify("Hover or press any enabled button to preview its feedback.") end
+  end,"primary")
+  self:Label("Direction and distance apply to slides. Hover/press use tint strength; toggles interpolate their own travel.")
+  local connection=ui:On("motion.changed",controls.refresh);self.frame.Destroying:Connect(function() connection:Disconnect() end)
+  controls.refresh();return controls
+ end
+ local appearance=Panel.AppearanceControls
+ function Panel:AppearanceControls(opts)
+  local controls=appearance(self,opts)
+  if controls and controls.animations then
+   local ui=self.ui;local c=ui:On("motion.changed",function(m) if not self.destroyed then controls.animations:Set(m.Enabled,true) end end)
+   self.frame.Destroying:Connect(function() c:Disconnect() end)
+  end
+  return controls
+ end
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities() local c=caps(self);c.MotionProfiles=true;c.VisualTransitions=true;return c end
+ local diag=NExisUI.GetDiagnostics
+ function NExisUI:GetDiagnostics()
+  local d=diag(self);d.uiTransitions=0
+  for _ in pairs(self.uiMotion or {}) do d.uiTransitions=d.uiTransitions+1 end;return d
+ end
 end
 
 return NExisUI
