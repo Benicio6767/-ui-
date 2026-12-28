@@ -1,4 +1,4 @@
--- DockUI v1.1.0 | Original client-side Roblox Studio UI
+-- DockUI v1.3.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -271,7 +271,7 @@ function DockUI.new(options)
 		for i=#self.stats,1,-1 do
 			local stat=self.stats[i]
 			if not stat.label.Parent then table.remove(self.stats,i)
-			elseif self.visible and stat.panel.tab==self.current and stat.panel.frame.Visible and not stat.panel.collapsed then
+			elseif stat.panel.frame.Visible and not stat.panel.collapsed and ((stat.panel.external and (self.visible or self.externalKeepVisible)) or (self.visible and stat.panel.tab==self.current)) then
 				local ok,value=pcall(stat.get)
 				stat.label.Text=ok and tostring(value) or "Unavailable"
 			end
@@ -427,7 +427,10 @@ function Tab:Dock(title, options)
 	panel.list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() panel:_measure() end)
 	panel.dockButton.Activated:Connect(function()
 		if ui.locked then return end
-		if panel.side=="floating" then panel:Dock(panel.lastSide) else panel:Float() end
+		if panel.side=="floating" then
+			if panel.external then ui:SelectTab(panel.tab) end
+			panel:Dock(panel.lastSide)
+		else panel:Float() end
 	end)
 	panel.collapse.Activated:Connect(function() panel:SetCollapsed(not panel.collapsed) end)
 	panel.header.InputBegan:Connect(function(input) panel:_drag(input) end)
@@ -437,7 +440,7 @@ function Tab:Dock(title, options)
 		ui:_raise(panel)
 		ui:_begin(input,function(_,delta)
 			panel.floatW=math.max(210,w+delta.X);panel.floatH=math.max(110,h+delta.Y)
-			self:_clampFloat(panel)
+			if panel.external then ui:_placeExternal(panel) else self:_clampFloat(panel) end
 		end)
 	end)
 	panel.frame.InputBegan:Connect(function(input)
@@ -951,8 +954,12 @@ function Tab:_layout()
 	-- Move detached panels before deleting stale views.
 	for _,p in ipairs(self.panels) do
 		if p.side=="floating" then
-			p.frame.Parent=self.floating;p.frame.Visible=not p.autoHidden or p.peek==true
-			self:_clampFloat(p)
+			if p.external then
+				self.ui:_placeExternal(p)
+			else
+				p.frame.Parent=self.floating;p.frame.Visible=not p.autoHidden or p.peek==true
+				self:_clampFloat(p)
+			end
 		end
 	end
 	for node,view in pairs(self.views) do
@@ -1795,6 +1802,7 @@ function DockUI.newManager(options)
 			local id=self.order[i];local ui=self.windows[id]
 			if ui and not ui.unloaded then
 				if ui.visible and (ui.modal or ui.commandDialog) then self:Focus(id);break end
+				if ui._externalHit and ui:_externalHit(at) then self:Focus(id);break end
 				local obj=ui.visible and ui.main or ui.restore
 				local p,s=obj.AbsolutePosition,obj.AbsoluteSize
 				if at.X>=p.X and at.Y>=p.Y and at.X<=p.X+s.X and at.Y<=p.Y+s.Y then
@@ -1970,7 +1978,7 @@ function Manager:TransferDock(panel,windowId,tabName)
 	local target=dest:Tab(tabName or panel.tab.name)
 	if target.byId[panel.id] then return nil,"Destination already contains this ID" end
 	local new,err=self:CreateDock(windowId,target.name,panel.title,{id=panel.id,side=panel.side,
-		x=panel.x,y=panel.y,width=panel.floatW,height=panel.floatH},panel.factoryId)
+		x=panel.x,y=panel.y,width=panel.floatW,height=panel.floatH,external=panel.external and copyDict(panel.external)},panel.factoryId)
 	if not new then return nil,err end
 	new:SetCollapsed(panel.collapsed)
 	if panel.autoHidden then new:SetAutoHide(true) end
@@ -3283,5 +3291,392 @@ function DockUI:ApplyLayout(data)
   self:_refreshIcons()
  end
  return true
+end
+
+-- v1.3.0: detached docks, window-edge and viewport-edge placement.
+DockUI.VERSION="1.3.0"
+local EXT_EDGES={left=true,right=true,top=true,bottom=true}
+local function externalState(source)
+ if type(source)~="table" then return nil end
+ local mode=source.mode
+ if mode~="floating" and mode~="window" and mode~="screen" then return nil end
+ if mode~="floating" and not EXT_EDGES[source.edge] then return nil end
+ return {mode=mode,edge=source.edge,x=bounded(source.x,48,-10000,10000),
+  y=bounded(source.y,48,-10000,10000),offset=bounded(source.offset,0,-10000,10000)}
+end
+local function contains(at,p,s)
+ return at.X>=p.X and at.Y>=p.Y and at.X<=p.X+s.X and at.Y<=p.Y+s.Y
+end
+function DockUI:_ensureExternalLayer()
+ if self.externalLayer then return self.externalLayer end
+ self.externalLayer=self:_frame(self.root,{Name="DetachedDocks",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+  ClipsDescendants=false,Active=false,ZIndex=20})
+ self.externalPreview=self:_frame(self.root,{Name="ExternalDockPreview",Visible=false,BackgroundTransparency=.72,Active=false,ZIndex=90},"accent")
+ self:_stroke(self.externalPreview,"accent")
+ self.externalPreviewText=self:_text(self.externalPreview,"",{Size=UDim2.fromScale(1,1),TextXAlignment=Enum.TextXAlignment.Center,Active=false},"text")
+ return self.externalLayer
+end
+function DockUI:_externalRect(panel,state)
+ local v=self.root.AbsoluteSize
+ if v.X<=1 or v.Y<=1 then return nil end
+ local w=math.clamp(panel.floatW,math.min(210,v.X),v.X)
+ local h=panel.collapsed and math.min(HEADER,v.Y) or math.clamp(panel.floatH,math.min(110,v.Y),v.Y)
+ local x,y=state.x,state.y
+ local gap=6
+ if state.mode=="window" then
+  local p=self.main.AbsolutePosition-self.root.AbsolutePosition
+  local s=self.main.AbsoluteSize
+  local room=state.edge=="left" and p.X-gap or state.edge=="right" and v.X-p.X-s.X-gap or state.edge=="top" and p.Y-gap or v.Y-p.Y-s.Y-gap
+  if (state.edge=="left" or state.edge=="right") and room>=math.min(210,v.X) then w=math.min(w,room) end
+  if (state.edge=="top" or state.edge=="bottom") and not panel.collapsed and room>=math.min(110,v.Y) then h=math.min(h,room) end
+  if state.edge=="left" then x=p.X-w-gap;y=p.Y+state.offset
+  elseif state.edge=="right" then x=p.X+s.X+gap;y=p.Y+state.offset
+  elseif state.edge=="top" then x=p.X+state.offset;y=p.Y-h-gap
+  else x=p.X+state.offset;y=p.Y+s.Y+gap end
+ elseif state.mode=="screen" then
+  if state.edge=="left" then x=gap;y=state.offset
+  elseif state.edge=="right" then x=v.X-w-gap;y=state.offset
+  elseif state.edge=="top" then x=state.offset;y=gap
+  else x=state.offset;y=v.Y-h-gap end
+ end
+ return {x=math.clamp(x,0,math.max(0,v.X-w)),y=math.clamp(y,0,math.max(0,v.Y-h)),w=w,h=h}
+end
+function DockUI:_placeExternal(panel)
+ if not panel.external or panel.destroyed or self.unloaded then return end
+ local layer=self:_ensureExternalLayer()
+ if panel.frame.Parent~=layer then panel.frame.Parent=layer end
+ panel.frame.Visible=(self.visible or self.externalKeepVisible)==true
+ local r=self:_externalRect(panel,panel.external)
+ if not r then return end
+ if panel.external.mode=="floating" then panel.external.x=r.x;panel.external.y=r.y end
+ panel.frame.Position=offset(r.x,r.y);panel.frame.Size=offset(r.w,r.h)
+end
+function DockUI:_layoutExternal()
+ if self.unloaded then return end
+ for _,tab in ipairs(self.tabs) do
+  for _,p in ipairs(tab.panels) do if p.external then self:_placeExternal(p) end end
+ end
+end
+function DockUI:_externalHit(at)
+ local best
+ for _,tab in ipairs(self.tabs) do
+  for _,p in ipairs(tab.panels) do
+   if p.external and p.frame.Visible and contains(at,p.frame.AbsolutePosition,p.frame.AbsoluteSize) and
+    (not best or p.frame.ZIndex>best.frame.ZIndex) then best=p end
+  end
+ end
+ return best
+end
+function Panel:GetPlacement()
+ if self.external then return self.external.mode,copyDict(self.external) end
+ return self.side=="floating" and "internal" or "docked",self.side
+end
+function Panel:IsDetached() return self.external~=nil end
+function Panel:_setExternal(state,w,h)
+ local ui,t=self.ui,self.tab
+ if self.destroyed or ui.unloaded then return self end
+ if self.side~="floating" then self.lastSide=self.side end
+ self.side="floating";self.autoHidden=false;self.peek=false
+ t.tree=Tree.remove(t.tree,self.id)
+ self.floatW=math.max(100,finite(w,self.floatW));self.floatH=math.max(80,finite(h,self.floatH))
+ self.external=state
+ ui:_placeExternal(self);ui:_raise(self)
+ self:_refresh();t:_layout()
+ return self
+end
+function Panel:Detach(x,y,w,h)
+ local p=self.frame.AbsolutePosition-self.ui.root.AbsolutePosition
+ return self:_setExternal({mode="floating",x=finite(x,p.X),y=finite(y,p.Y),offset=0},w,h)
+end
+function Panel:DockOutside(edge,along)
+ if not EXT_EDGES[edge] then return self end
+ local p=self.frame.AbsolutePosition-self.ui.main.AbsolutePosition
+ return self:_setExternal({mode="window",edge=edge,x=0,y=0,offset=finite(along,(edge=="left" or edge=="right") and p.Y or p.X)})
+end
+function Panel:DockScreen(edge,along)
+ if not EXT_EDGES[edge] then return self end
+ local p=self.frame.AbsolutePosition-self.ui.root.AbsolutePosition
+ return self:_setExternal({mode="screen",edge=edge,x=0,y=0,offset=finite(along,(edge=="left" or edge=="right") and p.Y or p.X)})
+end
+function Panel:ReturnToWindow(side) return self:Dock(side or self.lastSide) end
+local insideFloat=Panel.Float
+function Panel:Float(x,y,w,h)
+ if self.external then
+  local p=self.frame.AbsolutePosition-self.tab.page.AbsolutePosition
+  x=finite(x,p.X);y=finite(y,p.Y);self.external=nil
+ end
+ return insideFloat(self,x,y,w,h)
+end
+local insideDock=Panel.Dock
+function Panel:Dock(side,order)
+ if side=="floating" then return self:Float() end
+ if self.external then
+  self.external=nil;self.frame.Parent=self.tab.floating;self.frame.Visible=false
+ end
+ return insideDock(self,side,order)
+end
+local insideSplit=Panel.Split
+function Panel:Split(target,side,ratio)
+ if self.external and target and target.tab==self.tab and Tree.find(self.tab.tree,target.id) then
+  self.external=nil;self.frame.Parent=self.tab.floating;self.frame.Visible=false
+ end
+ return insideSplit(self,target,side,ratio)
+end
+local outsideCollapse=Panel.SetCollapsed
+function Panel:SetCollapsed(value)
+ local result=outsideCollapse(self,value)
+ if self.external then self.ui:_placeExternal(self) end
+ return result
+end
+-- Preserve the existing internal float button; give detachment its own control.
+local externalRefresh=Panel._refresh
+function Panel:_refresh()
+ externalRefresh(self)
+ if self.detachButton then
+  self.detachButton.Text=self.external and "In" or "Out"
+  self.ui:BindIcon(self.detachButton,self.external and "panel-left" or "external-link",{only=true,size=14})
+ end
+end
+local externalDock=Tab.Dock
+function Tab:Dock(title,options)
+ local p=externalDock(self,title,options)
+ local ui=self.ui
+ local header=p.header.Parent
+ p.detachButton=ui:_button(header,"Out",{Position=UDim2.new(1,-132,0,3),Size=offset(30,26),TextSize=12})
+ p.header.Size=size(-134,HEADER)
+ p.detachButton.Activated:Connect(function()
+  if ui.locked then return end
+  if p.external then ui:SelectTab(p.tab);p:Float() else p:Detach() end
+ end)
+ -- On very narrow stacks, avoid covering the title; drag-out remains available.
+ local function fitHeader()
+  local show=header.AbsoluteSize.X>=220
+  p.detachButton.Visible=show;p.header.Size=size(show and -134 or -101,HEADER)
+ end
+ header:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitHeader);fitHeader()
+ ui:Tooltip(p.detachButton,"Detach to screen / return to internal floating")
+ p:_refresh()
+ if type(options)=="table" then
+  local ext=externalState(options.external)
+  if ext then p:_setExternal(ext) end
+ end
+ return p
+end
+-- Determine edge targets using pointer coordinates, independently of the internal tree.
+function DockUI:_externalTarget(at,panel,x,y)
+ local v=self.root.AbsoluteSize;local q=at-self.root.AbsolutePosition
+ local margin=24
+ local best,dist
+ local function candidate(edge,d,mode,along)
+  if d>=0 and d<=margin and (not dist or d<dist) then best={mode=mode,edge=edge,offset=along,x=x,y=y};dist=d end
+ end
+ candidate("left",q.X,"screen",y);candidate("right",v.X-q.X,"screen",y)
+ candidate("top",q.Y,"screen",x);candidate("bottom",v.Y-q.Y,"screen",x)
+ if best then return best end
+ if not self.visible then return nil end
+ local m=self.main.AbsolutePosition-self.root.AbsolutePosition;local s=self.main.AbsoluteSize
+ if q.Y>=m.Y and q.Y<=m.Y+s.Y then
+  candidate("left",m.X-q.X,"window",y-m.Y);candidate("right",q.X-m.X-s.X,"window",y-m.Y)
+ end
+ if q.X>=m.X and q.X<=m.X+s.X then
+  candidate("top",m.Y-q.Y,"window",x-m.X);candidate("bottom",q.Y-m.Y-s.Y,"window",x-m.X)
+ end
+ return best
+end
+function DockUI:_showExternalPreview(panel,state,internal)
+ if not self.externalPreview then return end
+ local preview=self.externalPreview
+ if not state and not internal then preview.Visible=false;return end
+ local r
+ if state then
+  r=self:_externalRect(panel,state)
+  self.externalPreviewText.Text=(state.mode=="screen" and "SCREEN " or "OUTSIDE ")..string.upper(state.edge)
+ else
+  local page=panel.tab.page.AbsolutePosition-self.root.AbsolutePosition
+  r={x=page.X+internal.x,y=page.Y+internal.y,w=internal.w,h=internal.h}
+  self.externalPreviewText.Text=internal.side=="center" and "STACK" or "SPLIT "..string.upper(internal.side)
+ end
+ if not r then preview.Visible=false;return end
+ preview.Position=offset(r.x,r.y);preview.Size=offset(r.w,r.h);preview.Visible=true
+end
+function Panel:_drag(input)
+ local t,ui=self.tab,self.ui
+ if ui.locked or self.destroyed then return end
+ if ui.manager then ui:Focus() end
+ local moved=false
+ local initial=self.frame.AbsolutePosition-ui.root.AbsolutePosition
+ local startTree=Tree.copy(t.tree)
+ local startSide,startLast,startAuto,startPeek=self.side,self.lastSide,self.autoHidden,self.peek
+ local startExt=self.external and copyDict(self.external)
+ local oldX,oldY=self.x,self.y
+ local origin=initial
+ local startPointer=pointer(input)-ui.root.AbsolutePosition
+ local fraction=math.clamp((startPointer.X-initial.X)/math.max(1,self.frame.AbsoluteSize.X),0,1)
+ local function targets(at)
+  local ext=ui:_externalTarget(at,self,self.external.x,self.external.y)
+  local inside=not ext and ui.visible and ui.current==t and t:_hit(at) or nil
+  return ext,inside
+ end
+ ui:_begin(input,function(at,delta)
+  if not moved then
+   if delta.Magnitude<5 then return end
+   moved=true
+   local w=math.min(math.max(210,self.floatW),ui.root.AbsoluteSize.X)
+   if startSide~="floating" then origin=Vector2.new(startPointer.X-fraction*w,initial.Y) end
+   self:Detach(origin.X,origin.Y)
+  end
+  self.external.x=origin.X+delta.X;self.external.y=origin.Y+delta.Y
+  ui:_placeExternal(self)
+  local ext,inside=targets(at)
+  ui:_showExternalPreview(self,ext,inside)
+ end,function(at,cancel)
+  ui:_showExternalPreview(self,nil,nil);t:_preview(nil)
+  if not moved then if self.side=="floating" then ui:_raise(self) end;return end
+  if cancel then
+   self.side=startSide;self.lastSide=startLast;self.autoHidden=startAuto;self.peek=startPeek
+   self.external=startExt;self.x=oldX;self.y=oldY;t.tree=startTree
+   self:_refresh();t:_layout();if startExt then ui:_placeExternal(self) end
+   return
+  end
+  if ui.visible and ui.current~=t and contains(at,ui.workspace.AbsolutePosition,ui.workspace.AbsoluteSize) then
+   ui:SelectTab(t)
+  end
+  local ext,inside=targets(at)
+  if ext then self:_setExternal(ext)
+  elseif inside then
+   self.external=nil;self.side=inside.side;self.lastSide=inside.side;self.autoHidden=false;self.peek=false
+   if inside.root then t.tree=Tree.insert(t.tree,t.tree,self.id,inside.side,.3)
+   elseif inside.node then t.tree=Tree.insert(t.tree,inside.node,self.id,inside.side,.3)
+   else t.tree=Tree.stack(self.id) end
+   self:_refresh();t:_layout()
+  elseif ui.visible and ui.current==t and contains(at,t.page.AbsolutePosition,t.page.AbsoluteSize) then
+   local page=t.page.AbsolutePosition-ui.root.AbsolutePosition
+   self:Float(self.external.x-page.X,self.external.y-page.Y)
+  end
+ end)
+end
+local externalMove=DockUI._moveWindow
+function DockUI:_moveWindow(...)
+ externalMove(self,...)
+ if self.externalLayer then self:_layoutExternal() end
+end
+local externalVisible=DockUI.SetVisible
+function DockUI:SetVisible(value)
+ externalVisible(self,value)
+ self:_layoutExternal()
+end
+function DockUI:SetExternalKeepVisible(value)
+ self.externalKeepVisible=value==true;self:_layoutExternal();return self
+end
+local externalFocus=Panel.Focus
+function Panel:Focus()
+ if not self.external then return externalFocus(self) end
+ if self.destroyed or self.ui.unloaded then return false end
+ if not self.ui.externalKeepVisible then self.ui:SetVisible(true) end
+ self.ui:Focus();self.ui:_raise(self);self.ui:_placeExternal(self)
+ pcall(function() game:GetService("GuiService").SelectedObject=self.header end)
+ return true
+end
+function DockUI:GetDetachedDocks()
+ local out={}
+ for _,t in ipairs(self.tabs) do
+  for _,p in ipairs(t.panels) do if p.external then table.insert(out,p) end end
+ end
+ return out
+end
+local externalAppearance=Panel.AppearanceControls
+function Panel:AppearanceControls(options)
+ local controls=externalAppearance(self,options)
+ controls.externalKeepVisible=self:Toggle("Keep detached docks visible",self.ui.externalKeepVisible==true,function(v) self.ui:SetExternalKeepVisible(v) end)
+ return controls
+end
+local externalNew=DockUI.new
+function DockUI.new(options)
+ local opts=copyDict(options);opts.appearanceSettings=nil
+ local ui=externalNew(opts)
+ ui.externalKeepVisible=options and options.externalKeepVisible==true or false
+ ui:_ensureExternalLayer()
+ ui:_connect(ui.main:GetPropertyChangedSignal("AbsoluteSize"),function() ui:_layoutExternal() end)
+ ui:_connect(ui.main:GetPropertyChangedSignal("AbsolutePosition"),function() ui:_layoutExternal() end)
+ ui:_connect(ui.root:GetPropertyChangedSignal("AbsoluteSize"),function() ui:_layoutExternal() end)
+ if options and options.appearanceSettings then ui:CreateAppearanceTab("Appearance",type(options.appearanceSettings)=="table" and options.appearanceSettings or {}) end
+ return ui
+end
+local externalValidate=DockUI.ValidateLayout
+function DockUI.ValidateLayout(data)
+ local clean,err=externalValidate(data)
+ if not clean then return nil,err end
+ clean.externalKeepVisible=data.externalKeepVisible==true
+ for name,records in pairs(clean.tabs) do
+  for id,record in pairs(records) do
+   if id~="_dockTree" then
+    local ext=externalState(data.tabs[name][id].external)
+    if ext and record.side=="floating" and not record.autoHidden then record.external=ext end
+   end
+  end
+ end
+ return clean
+end
+local externalSnapshot=DockUI.GetLayout
+function DockUI:GetLayout()
+ local data=externalSnapshot(self)
+ data.externalKeepVisible=self.externalKeepVisible==true
+ for _,t in ipairs(self.tabs) do
+  for _,p in ipairs(t.panels) do
+   if p.external then data.tabs[t.name][p.id].external=copyDict(p.external) end
+  end
+ end
+ return data
+end
+local externalRestore=DockUI.ApplyLayout
+function DockUI:ApplyLayout(data)
+ local clean,err=DockUI.ValidateLayout(data)
+ if not clean then return false,err end
+ self:_cancelGesture()
+ for _,t in ipairs(self.tabs) do
+  local records=clean.tabs[t.name]
+  if records then
+   for _,p in ipairs(t.panels) do
+    if records[p.id] and p.external then
+     p.external=nil;p.frame.Parent=t.floating;p.frame.Visible=false
+    end
+   end
+  end
+ end
+ local ok,why=externalRestore(self,clean)
+ if not ok then return false,why end
+ self.externalKeepVisible=clean.externalKeepVisible
+ for _,t in ipairs(self.tabs) do
+  local records=clean.tabs[t.name]
+  if records then
+   for _,p in ipairs(t.panels) do
+    local r=records[p.id]
+    if r and r.external then p:_setExternal(copyDict(r.external),r.w,r.h)
+    elseif r and p.side=="floating" then
+     p.frame.Parent=t.floating;p.frame.Visible=not p.autoHidden or p.peek==true;t:_clampFloat(p)
+    end
+   end
+  end
+ end
+ self:_layoutExternal()
+ return true
+end
+-- Capture only final placement for undo/redo.
+for _,name in ipairs({"Detach","DockOutside","DockScreen","ReturnToWindow","Dock","Float","Split","SetCollapsed"}) do
+ historyWrap(Panel,name,function(p) return p.ui end)
+end
+historyWrap(DockUI,"ApplyLayout",function(ui) return ui end)
+historyWrap(DockUI,"SetExternalKeepVisible",function(ui) return ui end)
+local externalInvariants=DockUI.ValidateInvariants
+function DockUI:ValidateInvariants()
+ local ok,issues=externalInvariants(self)
+ for _,t in ipairs(self.tabs) do
+  for _,p in ipairs(t.panels) do
+   if p.external and (p.side~="floating" or p.autoHidden or p.frame.Parent~=self.externalLayer or not externalState(p.external)) then
+    table.insert(issues,"Invalid detached dock: "..p.id)
+   end
+  end
+ end
+ return ok and #issues==0,issues
 end
 return DockUI
