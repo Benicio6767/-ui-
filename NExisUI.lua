@@ -1,4 +1,4 @@
--- NExisUI v3.12.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.12.2 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -146,6 +146,15 @@ local function list(parent, gap, direction)
 	return make("UIListLayout", {Padding=UDim.new(0,gap), FillDirection=direction or Enum.FillDirection.Vertical,
 		SortOrder=Enum.SortOrder.LayoutOrder}, parent)
 end
+local function centerStrip(scroll,lane,extra,align)
+ local viewport=math.max(0,scroll.AbsoluteSize.X)
+ local content=math.max(0,lane.AbsoluteContentSize.X)
+ local fits=content+(extra or 0)<=viewport
+ lane.HorizontalAlignment=align=="Left" and Enum.HorizontalAlignment.Left or (fits and Enum.HorizontalAlignment.Center or Enum.HorizontalAlignment.Left)
+ lane.VerticalAlignment=Enum.VerticalAlignment.Center
+ scroll.CanvasSize=offset(math.max(viewport,content+(extra or 0)),0)
+ if fits then scroll.CanvasPosition=Vector2.new(0,0) end
+end
 local function inset(parent,padding)
 	local d = UDim.new(0,padding)
 	make("UIPadding",{PaddingLeft=d,PaddingRight=d,PaddingTop=d,PaddingBottom=d},parent)
@@ -270,7 +279,7 @@ function NExisUI.new(options)
 	self:_stroke(self.main)
 	local bar=self:_frame(self.main,{Size=size(0,38),Active=true},"toolbar")
 	self.titleBar=self:_button(bar,self.title,{Position=offset(0,0),Size=size(-116,38),
-		BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,TextSize=16,Font=Enum.Font.BuilderSansBold})
+		BackgroundTransparency=1,AutoButtonColor=false,TextXAlignment=Enum.TextXAlignment.Left,TextSize=16,Font=Enum.Font.BuilderSansBold})
 	inset(self.titleBar,10)
 	local lock=self:_button(bar,"Lock",{Position=UDim2.new(1,-116,0,4),Size=offset(62,30)})
 	local hide=self:_button(bar,"Minimize",{Name="NExisUIHide",Position=UDim2.new(1,-50,0,4),Size=offset(46,30)})
@@ -299,14 +308,56 @@ function NExisUI.new(options)
 	local toastList=list(self.toasts,5)
 	toastList.VerticalAlignment=Enum.VerticalAlignment.Bottom
 
-	self.titleBar.InputBegan:Connect(function(input)
-		if self.locked or self.maximized or not starts(input) then return end
+	-- Restore on deliberate title drag, not on click. Keep the same pointer
+	-- capture after ToggleMaximized (which normally cancels active gestures).
+	local function startTitleDrag(input)
+		if self.locked or not starts(input) or self.gesture then return end
 		local start=self.main.Position
-		self:_begin(input,function(_,delta)
-			if self.locked then return end
-			self:_moveWindow(start.X.Offset+delta.X,start.Y.Offset+delta.Y)
+		local wasMaximized=self.maximized~=nil
+		local origin=pointer(input)
+		local rootOrigin=self.root.AbsolutePosition
+		local grabX=math.clamp((origin.X-rootOrigin.X-start.X.Offset)/math.max(1,self.main.Size.X.Offset),0,1)
+		local headerH=math.max(1,self.titleBar.Parent.Size.Y.Offset)
+		local grabY=math.clamp(origin.Y-rootOrigin.Y-start.Y.Offset,0,headerH)
+		local restored=false
+		local dragW,dragH
+		self:_begin(input,function(at,delta)
+			if self.locked or self.unloaded then return end
+			if wasMaximized and not restored then
+				if delta.Magnitude<6 then return end
+				local capture=self.gesture
+				if not capture or not self.maximized then return end
+				self.gesture=nil
+				local suspended=self.motionSuspended;self.motionSuspended=true
+				local ok,result=pcall(self.ToggleMaximized,self)
+				self.motionSuspended=suspended
+				if not ok or not result or self.unloaded or self.maximized then return end
+				self.gesture=capture;restored=true
+				dragW,dragH=self.main.Size.X.Offset,self.main.Size.Y.Offset
+			end
+			if restored then
+				local rootPos=self.root.AbsolutePosition
+				self:_moveWindow(at.X-rootPos.X-grabX*dragW,at.Y-rootPos.Y-grabY,dragW,dragH)
+			else
+				self:_moveWindow(start.X.Offset+delta.X,start.Y.Offset+delta.Y)
+			end
 		end)
+	end
+	self.titleBar.InputBegan:Connect(startTitleDrag)
+	-- Header background (including Profile titlebar gaps) is draggable.
+	-- Ignore caption controls, including optional priority.
+	bar.InputBegan:Connect(function(input)
+		if not starts(input) then return end
+		local at=pointer(input)
+		for _,b in pairs({self.lockButton,hide,self.maximizeButton,self.closeButton,self.priorityButton}) do
+			if b and b.Visible then
+				local p,z=b.AbsolutePosition,b.AbsoluteSize
+				if at.X>=p.X and at.X<=p.X+z.X and at.Y>=p.Y and at.Y<=p.Y+z.Y then return end
+			end
+		end
+		startTitleDrag(input)
 	end)
+	if self._bindTitleFeedback then self:_bindTitleFeedback(bar,self.titleBar) end
 	self.resizeGrip.InputBegan:Connect(function(input)
 		if self.locked or self.maximized or not starts(input) then return end
 		local w,h=self.main.AbsoluteSize.X,self.main.AbsoluteSize.Y
@@ -514,9 +565,10 @@ function Tab:Dock(title, options)
 	panel.frame=ui:_frame(self.floating,{Name=id,Size=offset(340,300),ClipsDescendants=true,Active=true},"panel")
 	ui:_stroke(panel.frame)
 	local header=ui:_frame(panel.frame,{Size=size(0,HEADER)},"toolbar")
-	panel.header=ui:_button(header,title,{Size=size(-101,HEADER),BackgroundTransparency=1,
+	panel.header=ui:_button(header,title,{Size=size(-101,HEADER),BackgroundTransparency=1,AutoButtonColor=false,
 		TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSansBold})
 	inset(panel.header,8)
+	if ui._bindTitleFeedback then ui:_bindTitleFeedback(header,panel.header) end
 	panel.pinButton=ui:_button(header,"Auto hide",{Position=UDim2.new(1,-99,0,3),Size=offset(30,26),TextSize=13})
 	panel.pinButton.Activated:Connect(function() if not ui.locked and panel.dockable~=false then panel:SetAutoHide(not panel.autoHidden) end end)
 	panel.dockButton=ui:_button(header,"Float",{Position=UDim2.new(1,-66,0,3),Size=offset(30,26),TextSize=15})
@@ -977,9 +1029,11 @@ function Tab:_stackView(node)
 	ui:_stroke(frame)
 	local tabs=ui:_scroll(frame,{Size=size(0,26),ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2})
 	local l=list(tabs,2,Enum.FillDirection.Horizontal)
-	l:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() tabs.CanvasSize=offset(l.AbsoluteContentSize.X,0) end)
+	local function align() centerStrip(tabs,l,0) end
+	l:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(align)
+	tabs:GetPropertyChangedSignal("AbsoluteSize"):Connect(align);align()
 	local body=ui:_frame(frame,{Position=offset(0,27),Size=UDim2.new(1,0,1,-27),BackgroundTransparency=1,ClipsDescendants=true})
-	return {frame=frame,tabs=tabs,body=body,buttons={},stack=true}
+	return {frame=frame,tabs=tabs,body=body,buttons={},stack=true,tabLane=l,alignTabs=align}
 end
 -- A split has a passive gap and a small, independently interactive grip.
 function Tab:_refreshSplitHandle(view)
@@ -1114,7 +1168,7 @@ function Tab:_layout()
 				if p and p.side~="floating" then
 					local b=view.buttons[id]
 					if not b then
-						b=self.ui:_button(view.tabs,p.title,{Size=offset(math.clamp(#p.title*8+18,68,150),25)})
+						b=self.ui:_button(view.tabs,p.title,{Size=offset(68,25)})
 						view.buttons[id]=b
 						b.Activated:Connect(function()
                             local changed=node.active~=id
@@ -1126,6 +1180,8 @@ function Tab:_layout()
                         end)
 					end
 					b.LayoutOrder=i
+					b.Text=p.title
+					b.Size=offset(math.clamp(uxTextWidth(b,b.Text)+24,64,250),math.min(25,stripH))
 					self.ui:_paint(b,"BackgroundColor3",node.active==id and "accent" or "field")
 					self.ui:_paint(b,"TextColor3",node.active==id and "ink" or "text")
 					p.frame.Parent=view.body;p.frame.Position=offset(0,0)
@@ -1649,7 +1705,11 @@ function NExisUI:Modal(title,message,actions)
 		local bw=math.max(0,math.floor((cw-5*(cols-1))/cols));local rows=math.max(1,math.ceil(#actionButtons/cols))
 		local contentH=111+rows*37
 		content.Size=offset(cw,contentH);buttons.Size=size(0,rows*37)
-		for i,b in ipairs(actionButtons) do b.Size=offset(bw,32);b.Position=offset(((i-1)%cols)*(bw+5),math.floor((i-1)/cols)*37) end
+		for i,b in ipairs(actionButtons) do
+			local line=math.floor((i-1)/cols);local count=math.min(cols,#actionButtons-line*cols)
+			local left=math.floor(math.max(0,cw-count*bw-math.max(0,count-1)*5)/2)
+			b.Size=offset(bw,32);b.Position=offset(left+((i-1)%cols)*(bw+5),line*37)
+		end
 		scroll.ScrollingDirection=cw>available and Enum.ScrollingDirection.XY or Enum.ScrollingDirection.Y
 		scroll.CanvasSize=offset(cw>available and cw+gutter or 0,contentH)
 	end
@@ -3152,7 +3212,7 @@ function Panel:ButtonGroup(actions,options)
   local b=ui:_button(row,a.text or a[1] or "Action",{ClipsDescendants=true},a.style=="primary" and "accent" or "field")
   ui:_stroke(b,a.style=="primary" and "accent" or "border")
   if a.style=="outline" or a.style=="dotted" then ui:_registerAppearance(b,"control",1) end
-  buttons[i]=b;if a.icon and ui.BindIcon then ui:BindIcon(b,a.icon) end
+  buttons[i]=b;if a.icon and ui.BindIcon then b:SetAttribute("NExisUICenterContent",true);ui:BindIcon(b,a.icon) end
   b.Activated:Connect(function() call(a.callback or a[2]) end)
  end
  local busy=false
@@ -3168,7 +3228,12 @@ function Panel:ButtonGroup(actions,options)
   local cols=math.max(1,math.min(#buttons,math.floor((width+gap)/(desired+gap))))
   local w=options.fill==true and math.max(1,math.floor((width-(cols-1)*gap)/cols)) or desired
   for i,b in ipairs(buttons) do
-   b.Position=offset(((i-1)%cols)*(w+gap),math.floor((i-1)/cols)*36)
+   local col=(i-1)%cols;local line=math.floor((i-1)/cols)
+   local count=math.min(cols,#buttons-line*cols)
+   local span=count*w+math.max(0,count-1)*gap
+   local align=options.Align or options.align or "Center"
+   local left=align=="Left" and 0 or align=="Right" and math.max(0,width-span) or math.floor(math.max(0,width-span)/2)
+   b.Position=offset(left+col*(w+gap),line*36)
    b.Size=offset(w,30)
   end
   local height=math.max(30,math.ceil(#buttons/cols)*36-gap)
@@ -5833,10 +5898,10 @@ do
    else
     local b,label=labelButton(ui,self.scroll,a.text or a.label or a[1],{Position=offset(0,y),Size=size(-5,28),AutoButtonColor=not evaluate(a.disabled),Selectable=not evaluate(a.disabled)})
     r.frame=b;r.button=b;r.label=label
-    local leading=8
+    local leading=32
     if a.checked~=nil then
-     local c=checkGraphic(ui,b,UDim2.new(0,15,.5,0),a.radio==true);c:Set(evaluate(a.checked));leading=31
-    elseif a.icon then glyph(ui,b,a.icon,UDim2.new(0,15,.5,0),{required=false,token=evaluate(a.disabled) and "muted" or "text"});leading=29 end
+     local c=checkGraphic(ui,b,UDim2.new(0,15,.5,0),a.radio==true);c:Set(evaluate(a.checked))
+    elseif a.icon then glyph(ui,b,a.icon,UDim2.new(0,15,.5,0),{required=false,token=evaluate(a.disabled) and "muted" or "text"}) end
     local trailing=8
     if a.children then glyph(ui,b,"chevron-right",UDim2.new(1,-14,.5,0),{size=14});trailing=29
     elseif a.shortcut then
@@ -5931,6 +5996,15 @@ do
   local b,l=labelButton(ui,row,"",{Position=offset(0,23),Size=size(0,30)})
   ui:_stroke(b)
   local arrow=glyph(ui,b,"chevron-down",UDim2.new(1,-15,.5,0))
+  l.TextXAlignment=Enum.TextXAlignment.Center;l.TextYAlignment=Enum.TextYAlignment.Center
+  l:SetAttribute("NExisUIExpectedCenter",true)
+  local function fitValue()
+   local w=math.max(0,b.AbsoluteSize.X)
+   local pad=math.min(30,math.floor(w/2))
+   l.Position=offset(pad,0);l.Size=UDim2.new(1,-2*pad,1,0)
+   arrow.frame.Visible=w>=36
+  end
+  b:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitValue);fitValue()
   return ui,row,b,l,arrow
  end
  local function attachSelector(c,ui,b,arrow,entries)
@@ -6000,10 +6074,19 @@ do
   ui:_text(row,text,{Size=size(0,20)})
   local field=ui:_frame(row,{Position=offset(0,23),Size=size(0,30)},"field");local edge=ui:_stroke(field)
   local box=make("TextBox",{Position=offset(7,0),Size=UDim2.new(1,-41,1,0),Text="",PlaceholderText="Type or select",
-   ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1},field)
+   ClearTextOnFocus=false,Font=Enum.Font.BuilderSans,TextSize=14,TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Center,BackgroundTransparency=1},field)
   ui:_paint(box,"TextColor3","text");ui:_paint(box,"PlaceholderColor3","muted")
   local b=ui:_button(field,"",{AnchorPoint=Vector2.new(1,0),Position=UDim2.fromScale(1,0),Size=offset(30,30)},"field")
   local arrow=glyph(ui,b,"chevron-down",UDim2.fromScale(.5,.5))
+  local function fitCombo()
+   local w=math.max(0,field.AbsoluteSize.X)
+   local pad=math.min(30,math.floor(w/2))
+   box.Position=offset(pad,0);box.Size=UDim2.new(1,-2*pad,1,0)
+   b.Size=offset(math.min(30,w),30);b.Visible=w>=36;b.Selectable=b.Visible
+  end
+  field.ClipsDescendants=true
+  box:SetAttribute("NExisUIExpectedCenter",true)
+  field:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCombo);fitCombo()
   local c={Box=box,Input=box,Button=b,Row=row,value="",enabled=true}
   local function entries(query)
    local result={};query=string.lower(query or "")
@@ -6095,7 +6178,11 @@ do
   local function fitSegments()
    local width=math.max(0,math.floor(row.AbsoluteSize.X));local cols=math.max(1,math.min(n,math.floor((width+4)/76)))
    local gap=math.min(4,width);local bw=math.max(0,math.floor((width-gap*(cols-1))/cols))
-   for i,item in ipairs(buttons) do local b=item.button;b.ClipsDescendants=true;b.Position=offset(((i-1)%cols)*(bw+gap),23+math.floor((i-1)/cols)*34);b.Size=offset(bw,30) end
+   for i,item in ipairs(buttons) do
+    local b=item.button;local line=math.floor((i-1)/cols);local count=math.min(cols,#buttons-line*cols)
+    local left=math.floor(math.max(0,width-count*bw-math.max(0,count-1)*gap)/2)
+    b.ClipsDescendants=true;b.Position=offset(left+((i-1)%cols)*(bw+gap),23+line*34);b.Size=offset(bw,30)
+   end
    row.Size=size(-5,23+math.max(1,math.ceil(#buttons/cols))*34-3)
   end
   row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitSegments);fitSegments()
@@ -6198,7 +6285,9 @@ do
  end
  local function tabWidth(ui,tab)
   local icon=ui.iconsEnabled~=false and tab.icon and ui:ResolveIcon(tab.icon)
-  return math.max(65,textWidth(tab.button,navLabel(tab))+(icon and ((ui.iconSize or 16)+26) or 20)+(tab.isGroup and 23 or 0))
+  local base=icon and ((ui.iconSize or 16)+26) or 20
+  if tab.isGroup then base=2*math.max(27,icon and (ui.iconSize or 16)+14 or 9)+5 end
+  return math.max(65,textWidth(tab.button,navLabel(tab))+base)
  end
  function NExisUI:_syncWindowControls()
   if not self.maximizeButton or self.unloaded then return end
@@ -6255,10 +6344,23 @@ do
  end
  -- A bounded tab bar never displays a partially visible tab. Overflow is listed
  -- in an asset-arrow menu; the selected tab is prioritized if it fits.
- local function groupWidth(ui,scroll)
-  local w=ui.main.AbsoluteSize.X
-  if w<=1 then w=ui.requestedSize.X end
-  return math.max(0,w*scroll.Size.X.Scale+scroll.Size.X.Offset)
+ -- Measure both groups before reserving space. Pinned tabs retain their
+ -- ordering and overflow menu, but no longer anchor to the far right.
+ local function measureTopGroup(ui,pinned)
+  local group,total={},0
+  for _,t in ipairs(navigationRoots(ui)) do
+   if (t.pinned==true)==pinned then
+    local w=tabWidth(ui,t)
+    t.button.Size=offset(w,ui.appearance.tabHeight)
+    if not t.isGroup and not t.button:GetAttribute("NExisUICenterContent") then
+     t.button:SetAttribute("NExisUICenterContent",true)
+     local entry=ui.iconBindings and ui.iconBindings[t.button]
+     if entry then ui:_renderIconBinding(t.button,entry) end
+    end
+    total=total+w+(#group>0 and 4 or 0);table.insert(group,t)
+   end
+  end
+  return group,total
  end
  local function chooseTabs(ui,group,available)
   local picked={};local used=0;local count=0
@@ -6268,39 +6370,66 @@ do
   end
   for _,t in ipairs(group) do if navActive(ui,t) then pick(t);break end end
   for _,t in ipairs(group) do if not navActive(ui,t) then pick(t) end end
-  return picked,count
+  return picked,used
  end
- local function layoutTopGroup(ui,scroll,overflow,pinned)
-  local group={};local total=0
-  for _,t in ipairs(navigationRoots(ui)) do
-   if (t.pinned==true)==pinned then
-    local w=tabWidth(ui,t)
-    t.button.Size=offset(w,ui.appearance.tabHeight)
-    total=total+w+(#group>0 and 4 or 0);table.insert(group,t)
-   end
-  end
-  local width=groupWidth(ui,scroll)
+ local function layoutTopGroup(ui,scroll,overflow,pinned,group,total,width)
   local needsMenu=#group>0 and total>math.max(0,width-8)
   local reserve=needsMenu and math.min(34,width) or 0
   local menuW=math.min(30,reserve)
+  local chosen,used=nil,total
+  if needsMenu then chosen,used=chooseTabs(ui,group,math.max(0,width-reserve-8)) end
+  local occupied=#group>0 and math.min(width,used+8+reserve) or 0
   local original=scroll.Size
-  overflow.Position=UDim2.new(scroll.Position.X.Scale+original.X.Scale,scroll.Position.X.Offset+original.X.Offset-menuW,
-   scroll.Position.Y.Scale,scroll.Position.Y.Offset+4)
+  scroll.Size=UDim2.new(0,math.max(0,occupied-reserve),original.Y.Scale,original.Y.Offset)
   overflow.Size=offset(menuW,ui.appearance.tabHeight)
   overflow.Visible=needsMenu and menuW>0
-  scroll.Size=UDim2.new(original.X.Scale,original.X.Offset-reserve,original.Y.Scale,original.Y.Offset)
   scroll.ScrollingEnabled=false
   scroll.CanvasPosition=Vector2.new(0,0);scroll.CanvasSize=offset(0,0)
-  local chosen=needsMenu and chooseTabs(ui,group,math.max(0,width-reserve-8)) or nil
   for _,t in ipairs(group) do
    t.button.Visible=not needsMenu or chosen[t]==true
    t.button.Selectable=t.button.Visible
   end
-  -- Distinguish the active group if an exceptionally long tab can only fit in its menu.
   local active=ui.current and (ui.current.navGroup or ui.current)
   local hiddenActive=needsMenu and active and (active.pinned==true)==pinned and not chosen[active]
   ui:_paint(overflow,"BackgroundColor3",hiddenActive and "accent" or "field")
   ui:_paint(overflow,"TextColor3",hiddenActive and "ink" or "text")
+  return occupied,menuW
+ end
+ local function layoutCenteredTop(ui)
+  local w=ui.main.AbsoluteSize.X
+  if w<=1 then w=ui.requestedSize.X end
+  local p=ui.tabList.Position
+  local margin=math.clamp(w*p.X.Scale+p.X.Offset,0,w/2)
+  local available=math.max(0,w-2*margin)
+  local regular,rTotal=measureTopGroup(ui,false)
+  local pinned,pTotal=measureTopGroup(ui,true)
+  local rNeed=#regular>0 and rTotal+8 or 0
+  local pNeed=#pinned>0 and pTotal+8 or 0
+  local gap=rNeed>0 and pNeed>0 and math.min(4,available) or 0
+  local budget=math.max(0,available-gap)
+  local rw,pw=rNeed,pNeed
+  if rw+pw>budget then
+   if rNeed==0 then rw,pw=0,budget
+   elseif pNeed==0 then rw,pw=budget,0
+   else
+    pw=math.min(pNeed,math.floor(budget*.40))
+    rw=math.min(rNeed,budget-pw)
+    pw=math.min(pNeed,budget-rw)
+   end
+  end
+  local rUsed,rMenu=layoutTopGroup(ui,ui.tabList,ui.navigationOverflow,false,regular,rTotal,rw)
+  local pUsed,pMenu=layoutTopGroup(ui,ui.pinnedList,ui.pinnedOverflow,true,pinned,pTotal,pw)
+  if rUsed==0 or pUsed==0 then gap=0 end
+  -- Center the occupied strip, not its allocation. This also removes the
+  -- blank space beside an overflow menu when the last full tab cannot fit.
+  local x=margin+math.floor(math.max(0,available-rUsed-pUsed-gap)/2)
+  local function place(scroll,menu,left,occupied,menuWidth)
+   local q=scroll.Position
+   scroll.Position=UDim2.new(0,left,q.Y.Scale,q.Y.Offset)
+   menu.Position=UDim2.new(0,left+occupied-menuWidth,q.Y.Scale,q.Y.Offset+4)
+  end
+  place(ui.tabList,ui.navigationOverflow,x,rUsed,rMenu)
+  place(ui.pinnedList,ui.pinnedOverflow,x+rUsed+gap,pUsed,pMenu)
  end
  local priorCanvas=NExisUI._updateNavCanvas
  function NExisUI:_updateNavCanvas(scroll,strip)
@@ -6325,13 +6454,17 @@ do
    self.titleBar.Size=UDim2.new(1,-140-titleX,0,a.header=="Profile" and 32 or 38)
    self.profileSubtitle.Size=UDim2.new(1,-150-titleX,0,18)
    if a.navigation=="Top" then
-    layoutTopGroup(self,self.tabList,self.navigationOverflow,false)
-    layoutTopGroup(self,self.pinnedList,self.pinnedOverflow,true)
+    layoutCenteredTop(self)
    else
     self.navigationOverflow.Visible=false;self.pinnedOverflow.Visible=false
     self.tabList.ScrollingEnabled=true;self.pinnedList.ScrollingEnabled=true
     for _,t in ipairs(navigationRoots(self)) do
      t.button.Visible=true;t.button.Selectable=true
+     if not t.isGroup and t.button:GetAttribute("NExisUICenterContent") then
+      t.button:SetAttribute("NExisUICenterContent",false)
+      local entry=self.iconBindings and self.iconBindings[t.button]
+      if entry then self:_renderIconBinding(t.button,entry) end
+     end
      if t.isGroup then for _,child in ipairs(t.children) do
       if child.navRow and not child.destroyed then child.navRow.Visible=t.expanded;child.button.Visible=t.expanded;child.button.Selectable=t.expanded end
      end end
@@ -6815,7 +6948,14 @@ do
    group.glyph:Set(group.icon,active and "ink" or "muted")
    local iconShown=ui.iconsEnabled~=false and ui:ResolveIcon(group.icon)~=nil
    local lead=iconShown and (ui.iconSize or 16)+14 or 9
-   group.label.Position=offset(lead,0);group.label.Size=UDim2.new(1,-lead-27,1,0)
+   if top then
+    local pad=math.max(lead,27)
+    group.label.Position=offset(pad,0);group.label.Size=UDim2.new(1,-2*pad,1,0)
+    group.label.TextXAlignment=Enum.TextXAlignment.Center
+   else
+    group.label.Position=offset(lead,0);group.label.Size=UDim2.new(1,-lead-27,1,0)
+    group.label.TextXAlignment=Enum.TextXAlignment.Left
+   end
   end
  end
  function Group:GetSubTab(name)
@@ -7462,8 +7602,9 @@ do
  local function strip(ui,parent,actions,options)
   options=options or {};local scroll=ui:_scroll(parent,{Size=UDim2.fromScale(1,1),ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=2})
   local lane=list(scroll,4,Enum.FillDirection.Horizontal);local c={Parent=parent,Scroll=scroll,buttons={},items={}}
-  local function canvas() scroll.CanvasSize=offset(lane.AbsoluteContentSize.X+4,0) end
+  local function canvas() centerStrip(scroll,lane,4,options.Align or options.align) end
   lane:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(canvas)
+  scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(canvas)
   function c:SetEnabled(id,enabled)
    local item=self.items[id];if not item then return false end;item.disabled=enabled==false
    local b=self.buttons[id];b.AutoButtonColor=false;b.Selectable=not item.disabled;b.Interactable=not item.disabled;ui:_paint(b,"TextColor3",item.disabled and "muted" or item.checked and "ink" or "text");return true
@@ -7487,10 +7628,12 @@ do
      local width=only and 30 or math.max(52,#label*8+(a.icon and 28 or 16)+(a.children and 14 or 0))
      local b=ui:_button(scroll,label,{Size=offset(width,28),LayoutOrder=i,ClipsDescendants=true});table.insert(built,b)
      self.items[id]=a;self.buttons[id]=b
+     b:SetAttribute("NExisUICenterContent",true)
      if a.icon or a.children then ui:BindIcon(b,a.icon,{only=only,trailing=a.children and 24 or 0}) end
      local function fit()
       local iconWidth=a.icon and ((ui.iconSize or 16)+6) or 0
-      local w=only and math.max(30,(ui.iconSize or 16)+12) or math.max(52,uxTextWidth(b,b.Text)+18+iconWidth+(a.children and 22 or 0))
+      local padding=a.children and 2*math.max(24,a.icon and (ui.iconSize or 16)+11 or 9) or 18+iconWidth
+      local w=only and math.max(30,(ui.iconSize or 16)+12) or math.max(52,uxTextWidth(b,b.Text)+padding)
       b.Size=offset(w,28)
      end
      b:GetPropertyChangedSignal("TextSize"):Connect(fit)
@@ -8868,33 +9011,207 @@ do
   b.Destroying:Connect(function() if self.motionTints then self.motionTints[b]=nil end end)
   return b
  end
- -- Toast list row stays in layout while its contents slide into/out of the clipped slot.
- function NExisUI:Notify(message,seconds)
-  if self.unloaded or self.releaseClosing then return end
+ -- Header feedback belongs to the complete titlebar, not its text button.
+ function NExisUI:_bindTitleFeedback(bar,button)
+  if bar:GetAttribute("NExisUIFullTitleFeedback") then return end
+  bar:SetAttribute("NExisUIFullTitleFeedback",true)
+  local hover,pressed=false,false
+  local tint
+  local function update(kind)
+   if self.unloaded or not alive(bar) then return end
+   local c,speed=config(self,kind)
+   local strength=(hover or pressed) and (c and c.Opacity or .07) or 0
+   if not alive(tint) then
+    if strength==0 then return end
+    tint=overlay(self,bar,"text",false);tint.Name="NExisUITitleFeedback"
+    pcall(function() tint.Interactable=false end)
+    self.motionTints=self.motionTints or {};self.motionTints[bar]=tint
+   end
+   local previous=self.uiMotion and self.uiMotion[bar]
+   if previous and previous.animation then previous.animation:Cancel() end
+   local obj=tint;local from=obj.BackgroundTransparency
+   local function done()
+    if alive(obj) then obj.BackgroundTransparency=1-strength
+     if strength==0 then discard(self,obj);if self.motionTints then self.motionTints[bar]=nil end;tint=nil end
+    end
+   end
+   if c then
+    run(self,bar,kind,bar,c,speed,function(t) if alive(obj) then obj.BackgroundTransparency=math.clamp(from+(1-strength-from)*t,0,1) end end,function(state) if state~="cancelled" then done() end end)
+   else done() end
+  end
+  bar.MouseEnter:Connect(function() hover=true;update("Hover") end)
+  bar.MouseLeave:Connect(function() hover=false;pressed=false;update("Hover") end)
+  button.InputBegan:Connect(function(input) if starts(input) then pressed=true;update("Press") end end)
+  button.InputEnded:Connect(function(input) if starts(input) then pressed=false;update("Hover") end end)
+  bar.Destroying:Connect(function() if self.motionTints then self.motionTints[bar]=nil end end)
+ end
+ -- Responsive notification center. Queue time does not consume display time;
+ -- only visible, unpaused notices tick. One shared frame connection per UI.
+ local TOAST_LIMIT=24
+ local toastKinds={
+  info={title="Information",icon="info",token="accent"},
+  success={title="Success",icon="check",token="good"},
+  warning={title="Warning",icon="info",color=Color3.fromRGB(220,166,62)},
+  error={title="Error",icon="x",color=Color3.fromRGB(230,100,111)}
+ }
+ local function toastColor(ui,obj,prop,kind)
+  if kind.token then ui:_paint(obj,prop,kind.token)
+  else
+   if ui.colors[obj] then ui.colors[obj][prop]=nil end
+   obj[prop]=kind.color
+  end
+ end
+ local function toastBounds(ui)
+  local v=ui.root.AbsoluteSize
+  local mx=math.min(12,math.floor(v.X/5));local my=math.min(12,math.floor(v.Y/5))
+  local w=math.max(0,math.min(360,v.X-2*mx))
+  local h=math.max(0,math.min(420,v.Y-2*my,math.max(92,math.floor(v.Y*.58))))
+  return w,h,mx,my
+ end
+ local function toastTextHeight(text,obj,width)
+  if uxTextService then
+   local ok,v=pcall(function() return uxTextService:GetTextSize(text,obj.TextSize,obj.Font,Vector2.new(math.max(1,width),1000)).Y end)
+   if ok and finite(v,nil) then return v end
+  end
+  return math.ceil(math.max(1,uxTextWidth(obj,text)/math.max(1,width))*obj.TextSize*1.25)
+ end
+ local function refreshToasts(ui)
+  if ui.unloaded or ui.toastClosing or ui.toastRefreshing then return end
+  ui.toastRefreshing=true
+  local w,h,mx,my=toastBounds(ui);local holder=ui.toasts
+  holder.Size=offset(w,h);holder.Position=UDim2.new(1,-mx,1,-my)
+  local constraint=holder:FindFirstChildOfClass("UISizeConstraint")
+  if constraint then constraint.MaxSize=Vector2.new(360,420) end
+  local listLayout=holder:FindFirstChildOfClass("UIListLayout")
+  if listLayout then listLayout.Padding=UDim.new(0,6) end
+  local used,count=0,0
+  local snapshot={};for _,n in ipairs(ui.notifications or {}) do table.insert(snapshot,n) end
+  for _,n in ipairs(snapshot) do
+   if alive(n.Frame) then
+    if n.closed then
+     if n.Frame.Visible then
+      local amount=n.Frame.Size.Y.Offset+(count>0 and 6 or 0)
+      if used+amount<=h and count<4 and w>=70 then used=used+amount;count=count+1
+      else n.Frame.Visible=false;finish(ui,n.Frame) end
+     end
+    else
+     local compact=w<180;local lead=compact and 9 or 37;local tail=compact and 29 or 36
+     local textW=math.max(0,w-lead-tail)
+     local bodyH=math.clamp(toastTextHeight(n.Message,n.Label,math.max(1,textW)),18,65)
+     local desired=n.Title~="" and (bodyH+41) or (bodyH+24)
+     local height=math.min(h,math.max(46,desired))
+     n.Frame.Size=size(0,height)
+     n.Icon.frame.Visible=not compact and height>=32
+     n.Close.Visible=w>=42 and height>=28;n.Close.Selectable=n.Close.Visible
+     n.Close.Size=offset(math.min(26,w),math.min(26,height))
+     n.TitleLabel.Visible=n.Title~="" and height>=45
+     n.TitleLabel.Position=offset(lead,6);n.TitleLabel.Size=offset(textW,18)
+     local top=n.TitleLabel.Visible and 26 or 8
+     n.Label.Position=offset(lead,top);n.Label.Size=offset(textW,math.max(0,height-top-10))
+     local needed=height+(count>0 and 6 or 0)
+     local show=w>=70 and height>=32 and count<4 and used+needed<=h
+     if show then
+      used=used+needed;count=count+1
+      if not n.Frame.Visible then
+       n.Frame.Visible=true
+       reveal(ui,n.Frame,"Toast",n.Frame,n.Box,true,false)
+      end
+     elseif n.Frame.Visible then
+      finish(ui,n.Frame);n.Frame.Visible=false;n.hovered=false
+     end
+    end
+   end
+  end
+  ui.toastRefreshing=false
+ end
+ function NExisUI:_layoutNotifications() refreshToasts(self) end
+ function NExisUI:_stepNotifications(dt)
+  if self.unloaded or self.toastClosing then return end
+  local expired={}
+  for _,n in ipairs(self.notifications or {}) do
+   if not n.closed and n.Frame.Visible and not n.hovered and n.Duration>0 then
+    n.remaining=math.max(0,n.remaining-math.max(0,finite(dt,0)))
+    n.Progress.Size=UDim2.new(n.remaining/n.Duration,0,0,2)
+    if n.remaining<=0 then table.insert(expired,n) end
+   end
+  end
+  for _,n in ipairs(expired) do n:Dismiss() end
+ end
+ function NExisUI:GetNotifications()
+  local result={}
+  for _,n in ipairs(self.notifications or {}) do if not n.closed then table.insert(result,n) end end
+  return result
+ end
+ function NExisUI:ClearNotifications()
+  local all=self:GetNotifications()
+  for _,n in ipairs(all) do n:Dismiss() end
+  return #all
+ end
+ function NExisUI:Notify(message,seconds,extra)
+  if self.unloaded or self.releaseClosing or self.toastClosing then return end
   local ui=self
-  local row=self:_frame(self.toasts,{Size=size(0,44),BackgroundTransparency=1,ClipsDescendants=true})
-  local box=self:_frame(row,{Size=UDim2.fromScale(1,1),ClipsDescendants=true},"panel")
-  self:_stroke(box)
-  local label=self:_text(box,message,{TextWrapped=true})
-  local function fitToast()
-   local w=math.max(0,box.AbsoluteSize.X);local a=ui.appearance or {}
-   local pad=math.min(math.max(9,uxSafeInset(a.panelRadius or 0,a.borderWidth or 1,w,44)),math.floor(w/2))
-   label.Position=offset(pad,4);label.Size=size(-2*pad,36)
+  local spec=type(message)=="table" and message or (type(extra)=="table" and extra or {})
+  local legacy=type(message)~="table"
+  local body=tostring(legacy and message or spec.Message or spec.Text or "")
+  local k=string.lower(tostring(spec.Type or spec.Kind or "info"))
+  if k=="warn" then k="warning" elseif k=="ok" then k="success" end
+  local kind=toastKinds[k] or toastKinds.info
+  local title=tostring(spec.Title or (legacy and "" or kind.title))
+  local duration=legacy and math.max(.1,finite(seconds,finite(spec.Duration,3))) or math.max(0,finite(spec.Duration,4))
+  duration=math.min(duration,600)
+  self.notifications=self.notifications or {};self.notificationSerial=(self.notificationSerial or 0)+1
+  -- Bound both rendered and queued notices, avoid unbounded Instance growth.
+  if #self.notifications>=TOAST_LIMIT then
+   local oldest=self.notifications[1]
+   oldest:Dismiss(true)
   end
-  box:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToast);fitToast()
-  local handle={closed=false,Frame=row}
-  function handle:Dismiss()
-   if self.closed then return end;self.closed=true
-   if alive(row) then reveal(ui,row,"ToastExit",row,box,true,true,function() if alive(row) then discard(ui,row) end end) end
+  local row=self:_frame(self.toasts,{Name="NExisUINotification",Size=size(0,58),BackgroundTransparency=1,ClipsDescendants=true,Visible=false,LayoutOrder=self.notificationSerial,Active=true})
+  local box=self:_frame(row,{Size=UDim2.fromScale(1,1),ClipsDescendants=true},"panel");self:_stroke(box)
+  local stripe=self:_frame(box,{Position=offset(0,0),Size=UDim2.new(0,3,1,0)})
+  toastColor(self,stripe,"BackgroundColor3",kind)
+  local icon=self:CreateGlyph(box,spec.Icon or kind.icon,{position=UDim2.new(0,20,0,20),size=17,token=kind.token or "text"})
+  local titleLabel=self:_text(box,title,{TextSize=13,Font=Enum.Font.BuilderSansBold,TextXAlignment=Enum.TextXAlignment.Left})
+  local label=self:_text(box,body,{TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextTruncate=Enum.TextTruncate.AtEnd})
+  local close=self:_button(box,"Dismiss",{Name="NExisUINotificationClose",Position=UDim2.new(1,-29,0,3),Size=offset(26,26),BackgroundTransparency=1})
+  self:BindIcon(close,"x",{only=true,size=14})
+  local progress=self:_frame(box,{AnchorPoint=Vector2.new(0,1),Position=UDim2.fromScale(0,1),Size=UDim2.new(1,0,0,2),Visible=duration>0})
+  toastColor(self,progress,"BackgroundColor3",kind)
+  local handle={closed=false,Frame=row,Box=box,Label=label,TitleLabel=titleLabel,Icon=icon,Close=close,Progress=progress,
+   Message=body,Title=title,Type=k,Duration=duration,remaining=duration,hovered=false}
+  local function remove()
+   if alive(row) then discard(ui,row) end
+   for i,n in ipairs(ui.notifications or {}) do if n==handle then table.remove(ui.notifications,i);break end end
+   refreshToasts(ui)
   end
-  reveal(self,row,"Toast",row,box,true,false)
-  task.delay(math.max(.1,finite(seconds,3)),function() handle:Dismiss() end)
+  function handle:Dismiss(immediate)
+   if self.closed then if immediate then finish(ui,row);remove() end;return end
+   self.closed=true
+   if immediate or not row.Visible then finish(ui,row);remove();return end
+   reveal(ui,row,"ToastExit",row,box,true,true,remove)
+  end
+  function handle:Update(text,newDuration)
+   if self.closed then return false end
+   self.Message=tostring(text);label.Text=self.Message
+   if finite(newDuration,nil) then self.Duration=math.clamp(newDuration,0,600);self.remaining=self.Duration;progress.Visible=self.Duration>0;progress.Size=size(0,2) end
+   refreshToasts(ui);return true
+  end
+  function handle:SetPaused(value) self.hovered=value==true;return self end
+  close.Activated:Connect(function() handle:Dismiss() end)
+  row.MouseEnter:Connect(function() handle:SetPaused(true) end)
+  row.MouseLeave:Connect(function() handle:SetPaused(false) end)
+  table.insert(self.notifications,handle)
+  if not self.notificationConnection then
+   self.notificationConnection=self:_connect(RunService.RenderStepped,function(dt) self:_stepNotifications(dt) end)
+  end
+  refreshToasts(self)
   return handle
  end
  local cleanup=NExisUI._cleanup
  function NExisUI:_cleanup()
+  self.toastClosing=true
+  for _,n in ipairs(self.notifications or {}) do n.closed=true end
   self.motionSuspended=true;finishAll(self);clearTints(self)
-  local result=cleanup(self);self.uiMotion={};self.motionReady=false;return result
+  local result=cleanup(self);self.uiMotion={};self.notifications={};self.motionReady=false;return result
  end
  function Panel:MotionControls()
   local ui=self.ui;local controls={};local selected="Page";local syncing=false
@@ -8985,11 +9302,14 @@ do
   local b,h=previousButton(self,text,callback,style,icon)
   local cfg=type(style)=="table" and style or {}
   local row=b.Parent;local ui=self.ui
+  b:SetAttribute("NExisUICenterContent",true)
+  if ui.iconBindings and ui.iconBindings[b] then ui:_renderIconBinding(b,ui.iconBindings[b]) end
   b.ClipsDescendants=true
   local function resize()
    if not b.Parent or not row.Parent then return end
    local mode=cfg.Width or ui.buttonWidthMode or "Fit"
-   local align=cfg.Align or "Left"
+   local align=cfg.Align or "Center"
+   b:SetAttribute("NExisUIExpectedCenter",align=="Center")
    local binding=ui.iconBindings and ui.iconBindings[b]
    local iconSpace=binding and binding.name and ui.iconsEnabled~=false and (binding.size or ui.iconSize or 16)+8 or 0
    local padding=bounded(cfg.HorizontalPadding,12,4,32)
@@ -10702,8 +11022,10 @@ do
   local function screenFit()
    if ui.unloaded then return end
    local v=ui.root.AbsoluteSize
-   ui.toasts.Size=offset(math.min(310,v.X*.85),math.min(180,math.max(0,v.Y-12)))
-   ui.toasts.Position=UDim2.new(1,-math.min(12,v.X/4),1,-math.min(12,v.Y/4))
+   if ui.notifications then ui:_layoutNotifications() else
+    ui.toasts.Size=offset(math.min(360,v.X*.85),math.min(420,math.max(0,v.Y-12)))
+    ui.toasts.Position=UDim2.new(1,-math.min(12,v.X/4),1,-math.min(12,v.Y/4))
+   end
    ui.restore.Size=offset(130,34);ui.restore.Position=UDim2.new(1,-12,0,12)
    fitRect(ui.toasts,v.X,v.Y);fitRect(ui.restore,v.X,v.Y,true)
   end
@@ -10771,7 +11093,7 @@ end
 
 -- v3.10.0 local profiles: no remote transport, no arbitrary code evaluation.
 do
- NExisUI.VERSION="3.12.0"
+ NExisUI.VERSION="3.12.2"
  local Http=game:GetService("HttpService")
  local MAX_BYTES=512*1024
  local shared={tag="NExisUI-ownership-v1",windows={},profiles={},memory={}}
@@ -11357,6 +11679,64 @@ do
   local ok,info=self:CheckVersionInfo(latest,notify)
   if not ok then return false,info end
   return info.Available,info.Latest
+ end
+end
+-- v3.12.2: center decorative icon and label as a single unit on action surfaces.
+do
+ local render=NExisUI._renderIconBinding
+ function NExisUI:_renderIconBinding(button,entry)
+  render(self,button,entry)
+  if not button:GetAttribute("NExisUICenterContent") or not entry.label then entry.centerFit=nil;return end
+  local function fit()
+   if not button:GetAttribute("NExisUICenterContent") or not entry.overlay or not entry.overlay.Parent or not entry.label then return end
+   if (entry.trailing or 0)>0 then
+    local pad=math.max(entry.trailing or 0,entry.glyph and (entry.size or self.iconSize or 16)+11 or 9)
+    entry.label.Position=offset(pad,0);entry.label.Size=UDim2.new(1,-2*pad,1,0)
+    entry.label.TextXAlignment=Enum.TextXAlignment.Center
+    return
+   end
+   local w=button.AbsoluteSize.X
+   if button.Size and button.Size.X.Scale==0 then w=button.Size.X.Offset end
+   w=math.max(0,w)
+   local trailing=math.max(5,entry.trailing or 0)
+   local icon=entry.glyph~=nil
+   local n=entry.size or self.iconSize or 16
+   local lead=icon and n+6 or 0
+   local body=math.max(0,w-2*trailing-lead)
+   local text=math.min(body,uxTextWidth(button,button.Text))
+   local x=math.max(0,math.floor((w-lead-text)/2))
+   if icon then entry.glyph.Position=UDim2.new(0,x,.5,0) end
+   entry.label.Position=offset(x+lead,0);entry.label.Size=UDim2.new(0,text,1,0)
+   entry.label.TextXAlignment=Enum.TextXAlignment.Center
+  end
+  if not entry.centerSignals then
+   entry.centerSignals=true
+   for _,k in ipairs({"AbsoluteSize","Size","Text","TextSize","Font"}) do button:GetPropertyChangedSignal(k):Connect(function() if entry.centerFit then entry.centerFit() end end) end
+  end
+  entry.centerFit=fit;fit()
+ end
+end
+do
+ local caps=NExisUI.GetCapabilities
+ function NExisUI:GetCapabilities()
+  local c=caps(self);c.CenteredControls=true;c.DragRestore=true;c.NotificationQueue=true;return c
+ end
+ local audit=NExisUI.AuditVisuals
+ function NExisUI:AuditVisuals(options)
+  options=options or {};local result=audit(self,options)
+  local limit=math.floor(bounded(options.MaxIssues,200,1,2000))
+  for _,obj in ipairs(self.root:GetDescendants()) do
+   if obj:GetAttribute("NExisUIExpectedCenter") and obj.Parent and obj.Visible~=false and obj.Size and obj.Position then
+    local w=obj.Parent.AbsoluteSize.X;local z=obj.Size.X;local pos=obj.Position.X
+    local width=w*z.Scale+z.Offset;local anchor=obj.AnchorPoint and obj.AnchorPoint.X or 0
+    local center=w*pos.Scale+pos.Offset+width*(.5-anchor)
+    if w>1 and width>0 and math.abs(center-w*.5)>1.5 then
+     result.Counts.OffCenterControl=(result.Counts.OffCenterControl or 0)+1
+     if #result.Issues<limit then table.insert(result.Issues,{Code="OffCenterControl",Object=obj,Message="Managed control differs from its intended horizontal center"}) end
+    end
+   end
+  end
+  return result
  end
 end
 -- Publish only in the optional execution environment's registry. Do not overwrite unrelated globals.
