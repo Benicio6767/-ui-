@@ -1,4 +1,4 @@
--- NExisUI v3.12.2 | Original client-side Roblox Studio UI
+-- NExisUI v3.13.0 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -11093,7 +11093,7 @@ end
 
 -- v3.10.0 local profiles: no remote transport, no arbitrary code evaluation.
 do
- NExisUI.VERSION="3.12.2"
+ NExisUI.VERSION="3.13.0"
  local Http=game:GetService("HttpService")
  local MAX_BYTES=512*1024
  local shared={tag="NExisUI-ownership-v1",windows={},profiles={},memory={}}
@@ -11681,7 +11681,7 @@ do
   return info.Available,info.Latest
  end
 end
--- v3.12.2: center decorative icon and label as a single unit on action surfaces.
+-- v3.13.0: center decorative icon and label as a single unit on action surfaces.
 do
  local render=NExisUI._renderIconBinding
  function NExisUI:_renderIconBinding(button,entry)
@@ -11737,6 +11737,213 @@ do
    end
   end
   return result
+ end
+end
+-- 3.13 | Local geometry tools. Every viewport owns its camera and a disposable copy.
+do
+ local function num(n,default)
+  return type(n)=="number" and n==n and math.abs(n)<math.huge and n or default
+ end
+ function Panel:BuildProgress(title)
+  local row=self:_row(34)
+  local label=self.ui:_text(row,"",{Size=size(0,22)})
+  local track=self.ui:_frame(row,{Position=offset(0,25),Size=size(0,5)},"field")
+  local fill=self.ui:_frame(track,{Size=UDim2.fromScale(0,1)},"accent")
+  local c={Row=row}
+  function c:Set(done,total,status)
+   self.total=math.max(0,math.floor(num(total,0)))
+   self.done=math.clamp(math.floor(num(done,0)),0,self.total)
+   local ratio=self.total>0 and self.done/self.total or 0
+   fill.Size=UDim2.fromScale(ratio,1)
+   label.Text=string.format("%s  ·  %d / %d  ·  %d%%",status or title or "Build",self.done,self.total,math.floor(ratio*100))
+   return self
+  end
+  function c:Get() return self.done,self.total end
+  return c:Set(0,0)
+ end
+
+ function Panel:Vector3Input(title,initial,callback,opts)
+  opts=opts or {}
+  local c={}
+  function c:Get() return Vector3.new(self.X:Get(),self.Y:Get(),self.Z:Get()) end
+  local function emit() if callback then callback(c:Get()) end end
+  initial=initial or Vector3.zero
+  for _,axis in ipairs({"X","Y","Z"}) do
+   c[axis]=self:DragNumber(title.." / "..axis,opts.min or -10000,opts.max or 10000,initial[axis],emit,opts.step or 1)
+  end
+  function c:Set(v,silent)
+   for _,axis in ipairs({"X","Y","Z"}) do self[axis]:Set(v[axis],true) end
+   if not silent then emit() end
+   return self
+  end
+  return c
+ end
+ function Panel:TransformEditor(title,callback,opts)
+  opts=opts or {}
+  local c={}
+  function c:Get()
+   local p,r=self.Position:Get(),self.Rotation:Get()
+   return CFrame.new(p)*CFrame.Angles(math.rad(r.X),math.rad(r.Y),math.rad(r.Z))
+  end
+  local function emit() if callback then callback(c:Get()) end end
+  c.Position=self:Vector3Input(title.." / Position",opts.position,emit,{step=opts.snap or 1})
+  c.Rotation=self:Vector3Input(title.." / Degrees",opts.rotation,emit,{min=-360,max=360,step=opts.angle or 15})
+  function c:Reset()
+   self.Position:Set(Vector3.zero,true);self.Rotation:Set(Vector3.zero,true);emit()
+  end
+  return c
+ end
+
+ local views={Iso={35,25},Front={0,0},Right={90,0},Top={0,90},Back={180,0},Left={-90,0}}
+ function Panel:LocalViewport(opts)
+  opts=opts or {}
+  local panel=self
+  local row=self:_row(math.clamp(num(opts.height,280),96,1200))
+  local vp=Instance.new("ViewportFrame")
+  vp.Name="LocalViewport";vp.Size=UDim2.fromScale(1,1);vp.BorderSizePixel=0;vp.Active=true
+  vp.Ambient=opts.ambient or Color3.fromRGB(152,160,178)
+  vp.LightColor=opts.light or Color3.fromRGB(245,245,245)
+  vp.LightDirection=Vector3.new(-1,-2,-1);vp.Parent=row
+  self.ui:_paint(vp,"BackgroundColor3","field")
+  local world=Instance.new("WorldModel");world.Parent=vp
+  local cam=Instance.new("Camera");cam.FieldOfView=math.clamp(num(opts.fov,40),10,90);cam.Parent=vp;vp.CurrentCamera=cam
+  local c={Row=row,Frame=vp,Camera=cam,World=world}
+  local yaw,pitch,zoom=35,25,1
+  local radius,center,dims=1,Vector3.zero,Vector3.zero
+  local model,base,grid
+  local parts,materials={},{}
+  local visible=0
+  local showGrid=opts.grid==true
+  local function render()
+   if not vp.Parent then return end
+   local s=vp.AbsoluteSize
+   local half=math.rad(cam.FieldOfView/2)
+   local angle=math.atan(math.tan(half)*math.min(1,math.max(1,s.X)/math.max(1,s.Y)))
+   local distance=(radius*1.1/math.sin(angle)+0.6)/zoom
+   cam.CFrame=CFrame.new(center)*CFrame.Angles(0,math.rad(yaw),0)*CFrame.Angles(-math.rad(pitch),0,0)*CFrame.new(0,0,distance)
+   cam.Focus=CFrame.new(center)
+  end
+  function c:SetView(name)
+   local v=assert(views[name],"Unknown camera view")
+   yaw,pitch=v[1],v[2];render();return self
+  end
+  function c:Zoom(factor)
+   zoom=math.clamp(zoom*num(factor,1),0.1,10);render();return self
+  end
+  function c:Fit()
+   zoom=1
+   if model then
+    local cf,extent=model:GetBoundingBox()
+    center,dims=cf.Position,extent;radius=math.max(.1,extent.Magnitude/2)
+   end
+   render();return self
+  end
+  function c:SetGrid(enabled)
+   showGrid=enabled==true
+   if grid then grid:Destroy();grid=nil end
+   if not showGrid or not model then return self end
+   grid=Instance.new("Model");grid.Name="ReferenceGrid";grid.Parent=world
+   local step=math.max(.05,num(opts.gridStep,math.max(dims.X,dims.Z)/10))
+   local width=step*16
+   for i=-8,8 do
+    for axis=1,2 do
+     local line=Instance.new("Part")
+     line.Anchored=true;line.CanCollide=false;line.CanQuery=false;line.CanTouch=false
+     local t=math.max(.002,step*.014)
+     line.Size=axis==1 and Vector3.new(width,t,t) or Vector3.new(t,t,width)
+     line.Position=center+Vector3.new(axis==2 and i*step or 0,-dims.Y/2-t,axis==1 and i*step or 0)
+     line.Color=i~=0 and Color3.fromRGB(79,88,105) or (axis==1 and Color3.fromRGB(218,99,90) or Color3.fromRGB(86,155,255))
+     line.Parent=grid
+    end
+   end
+   return self
+  end
+  function c:Clear()
+   if model then model:Destroy();model=nil end
+   if grid then grid:Destroy();grid=nil end
+   parts,materials,visible={},{},0
+   center,dims,radius=Vector3.zero,Vector3.zero,1
+   render();return self
+  end
+  function c:SetModel(source)
+   if not source then return self:Clear() end
+   assert(source:IsA("Model") or source:IsA("BasePart"),"Expected Model or BasePart")
+   local copy=assert(source:Clone(),"Source is not Archivable")
+   local nextModel=Instance.new("Model");copy.Parent=nextModel
+   local nextParts,counts={},{}
+   for _,v in ipairs(nextModel:GetDescendants()) do
+    if v:IsA("LuaSourceContainer") or v:IsA("Sound") or v:IsA("Constraint") or v:IsA("JointInstance") then
+     v:Destroy()
+    elseif v:IsA("BasePart") and v:IsDescendantOf(nextModel) then
+     v.Anchored=true;v.CanCollide=false;v.CanTouch=false;v.CanQuery=false
+     local mat=v.Material.Name
+     counts[mat]=(counts[mat] or 0)+1
+     table.insert(nextParts,{part=v,y=v.Position.Y,index=#nextParts+1,alpha=v.Transparency})
+    end
+   end
+   if #nextParts==0 then nextModel:Destroy();error("No cloneable parts in source") end
+   table.sort(nextParts,function(a,b) return a.y<b.y or (a.y==b.y and a.index<b.index) end)
+   local box=nextModel:GetBoundingBox()
+   nextModel:PivotTo(CFrame.new(-box.Position)*nextModel:GetPivot())
+   self:Clear()
+   model,parts,materials=nextModel,nextParts,counts
+   visible=#parts;base=model:GetPivot();model.Parent=world
+   self:Fit();self:SetGrid(showGrid);return self
+  end
+  function c:SetTransform(relative)
+   if model then model:PivotTo(relative*base) end
+   return self
+  end
+  function c:SetProgress(fraction)
+   local n=math.floor(math.clamp(num(fraction,0),0,1)*#parts+.5)
+   for i=math.min(n,visible)+1,math.max(n,visible) do
+    local item=parts[i]
+    item.part.Transparency=i<=n and item.alpha or 1
+   end
+   visible=n;return self
+  end
+  function c:GetStats()
+   local counts={}
+   for k,v in pairs(materials) do counts[k]=v end
+   return {total=#parts,visible=visible,size=dims,materials=counts}
+  end
+  function c:Destroy() row:Destroy() end
+  row.Destroying:Connect(function() model=nil;grid=nil;parts={};materials={};visible=0 end)
+  vp:GetPropertyChangedSignal("AbsoluteSize"):Connect(render)
+  vp.InputBegan:Connect(function(input)
+   local x,y=yaw,pitch
+   local prior=panel.body.ScrollingEnabled
+   if panel.ui:_begin(input,function(_,delta)
+    yaw=x-delta.X*.45;pitch=math.clamp(y+delta.Y*.45,-90,90);render()
+   end,function() if panel.body.Parent then panel.body.ScrollingEnabled=prior end end) then
+    panel.body.ScrollingEnabled=false
+   end
+  end)
+  if opts.model then c:SetModel(opts.model) end
+  return c:SetView(opts.view or "Iso")
+ end
+ Panel.Viewport3D=Panel.LocalViewport
+ function Panel:ViewportControls(view)
+  local actions={}
+  for _,name in ipairs({"Iso","Front","Right","Top"}) do
+   table.insert(actions,{name,function() view:SetView(name) end})
+  end
+  table.insert(actions,{"Fit",function() view:Fit() end})
+  table.insert(actions,{"Zoom in",function() view:Zoom(1.25) end})
+  table.insert(actions,{"Zoom out",function() view:Zoom(.8) end})
+  return self:ButtonGroup(actions,{fill=true,minWidth=64})
+ end
+ function Panel:ModelInspector(view)
+  local summary=self:Label("")
+  local function refresh()
+   local s=view:GetStats()
+   local list={}
+   for k,v in pairs(s.materials) do table.insert(list,k.." × "..v) end
+   table.sort(list)
+   summary.Text=string.format("%d / %d parts\n%.2f × %.2f × %.2f studs\n%s",s.visible,s.total,s.size.X,s.size.Y,s.size.Z,table.concat(list,"  ·  "))
+  end
+  refresh()
+  return {Label=summary,Refresh=refresh}
  end
 end
 -- Publish only in the optional execution environment's registry. Do not overwrite unrelated globals.
