@@ -1,4 +1,4 @@
--- NExisUI v3.13.0 | Original client-side Roblox Studio UI
+-- NExisUI v3.13.1 | Original client-side Roblox Studio UI
 -- Place this ModuleScript in ReplicatedStorage; require from a LocalScript.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -763,12 +763,19 @@ function Panel:Slider(text, min, max, default, callback, step)
 		control:Set(min+(max-min)*alpha)
 	end
 	hit.InputBegan:Connect(function(input)
+		-- Restore the exact scrollers captured before this gesture, even after redocking.
+		local previous={}
+		local function pause(frame)
+			previous[frame]=frame.ScrollingEnabled~=false
+			frame.ScrollingEnabled=false
+		end
 		if ui:_begin(input,follow,function()
-			self.body.ScrollingEnabled=true
-			for _,zone in pairs(self.tab.zones) do zone.ScrollingEnabled=true end
+			for frame,enabled in pairs(previous) do
+				if frame.Parent then frame.ScrollingEnabled=enabled end
+			end
 		end) then
-			self.body.ScrollingEnabled=false
-			for _,zone in pairs(self.tab.zones) do zone.ScrollingEnabled=false end
+			pause(self.body)
+			for _,zone in pairs(self.tab.zones) do pause(zone) end
 			follow(pointer(input))
 		end
 	end)
@@ -7183,11 +7190,13 @@ end
 -- v2.5.0: Advanced Inputs
 do
  NExisUI.VERSION="2.5.0"
- local function numeric(min,max,step)
+ local function numeric(min,max,step,origin)
   min=finite(min,0);max=math.max(min,finite(max,100));step=math.max(.000001,finite(step,1))
   return min,max,step,function(x)
    x=math.clamp(finite(tonumber(x),min),min,max)
-   return x==max and max or math.clamp(min+math.floor((x-min)/step+.5)*step,min,max)
+   if x==min or x==max then return x end
+   local anchor=origin or min
+   return math.clamp(anchor+math.floor((x-anchor)/step+.5)*step,min,max)
   end
  end
  local function field(ui,parent,props)
@@ -7210,9 +7219,9 @@ do
    end
   end)
  end
- local function numberInput(panel,text,min,max,default,callback,step,drag)
+ local function numberInput(panel,text,min,max,default,callback,step,drag,origin)
   local ui=panel.ui;min,max,step=finite(min,0),finite(max,100),finite(step,1)
-  local quant;min,max,step,quant=numeric(min,max,step)
+  local quant;min,max,step,quant=numeric(min,max,step,origin)
   local row=panel:_row(54);ui:_text(row,text,{Size=size(0,20)})
   local minus=iconButton(ui,row,"minus",{Position=offset(0,23),Size=offset(28,30)})
   local plus=iconButton(ui,row,"plus",{Position=UDim2.new(1,-28,0,23),Size=offset(28,30)})
@@ -7252,7 +7261,7 @@ do
   c:Set(default,true);return c
  end
  function Panel:InputNumber(text,min,max,default,callback,step) return numberInput(self,text,min,max,default,callback,step,false) end
- function Panel:DragNumber(text,min,max,default,callback,step) return numberInput(self,text,min,max,default,callback,step,true) end
+ function Panel:DragNumber(text,min,max,default,callback,step,origin) return numberInput(self,text,min,max,default,callback,step,true,finite(origin,nil)) end
  function Panel:RangeSlider(text,min,max,default,callback,step)
   local ui=self.ui;local quant;min,max,step,quant=numeric(min,max,step)
   local row=self:_row(48);ui:_text(row,text,{Size=UDim2.new(.5,0,0,20)})
@@ -11093,7 +11102,7 @@ end
 
 -- v3.10.0 local profiles: no remote transport, no arbitrary code evaluation.
 do
- NExisUI.VERSION="3.13.0"
+ NExisUI.VERSION="3.13.1"
  local Http=game:GetService("HttpService")
  local MAX_BYTES=512*1024
  local shared={tag="NExisUI-ownership-v1",windows={},profiles={},memory={}}
@@ -11681,7 +11690,7 @@ do
   return info.Available,info.Latest
  end
 end
--- v3.13.0: center decorative icon and label as a single unit on action surfaces.
+-- v3.12.2: center decorative icon and label as a single unit on action surfaces.
 do
  local render=NExisUI._renderIconBinding
  function NExisUI:_renderIconBinding(button,entry)
@@ -11766,10 +11775,10 @@ do
   opts=opts or {}
   local c={}
   function c:Get() return Vector3.new(self.X:Get(),self.Y:Get(),self.Z:Get()) end
-  local function emit() if callback then callback(c:Get()) end end
+  local function emit() call(callback,c:Get()) end
   initial=initial or Vector3.zero
   for _,axis in ipairs({"X","Y","Z"}) do
-   c[axis]=self:DragNumber(title.." / "..axis,opts.min or -10000,opts.max or 10000,initial[axis],emit,opts.step or 1)
+   c[axis]=self:DragNumber(title.." / "..axis,opts.min or -10000,opts.max or 10000,initial[axis],emit,opts.step or 1,0)
   end
   function c:Set(v,silent)
    for _,axis in ipairs({"X","Y","Z"}) do self[axis]:Set(v[axis],true) end
@@ -11785,7 +11794,7 @@ do
    local p,r=self.Position:Get(),self.Rotation:Get()
    return CFrame.new(p)*CFrame.Angles(math.rad(r.X),math.rad(r.Y),math.rad(r.Z))
   end
-  local function emit() if callback then callback(c:Get()) end end
+  local function emit() call(callback,c:Get()) end
   c.Position=self:Vector3Input(title.." / Position",opts.position,emit,{step=opts.snap or 1})
   c.Rotation=self:Vector3Input(title.." / Degrees",opts.rotation,emit,{min=-360,max=360,step=opts.angle or 15})
   function c:Reset()
@@ -11798,6 +11807,8 @@ do
  function Panel:LocalViewport(opts)
   opts=opts or {}
   local panel=self
+  assert(not opts.ambient or typeof(opts.ambient)=="Color3","Expected ambient Color3")
+  assert(not opts.light or typeof(opts.light)=="Color3","Expected light Color3")
   local row=self:_row(math.clamp(num(opts.height,280),96,1200))
   local vp=Instance.new("ViewportFrame")
   vp.Name="LocalViewport";vp.Size=UDim2.fromScale(1,1);vp.BorderSizePixel=0;vp.Active=true
@@ -11814,6 +11825,7 @@ do
   local parts,materials={},{}
   local visible=0
   local showGrid=opts.grid==true
+  local activeGesture,disposed
   local function render()
    if not vp.Parent then return end
    local s=vp.AbsoluteSize
@@ -11866,6 +11878,7 @@ do
    render();return self
   end
   function c:SetModel(source)
+   if disposed then return self end
    if not source then return self:Clear() end
    assert(source:IsA("Model") or source:IsA("BasePart"),"Expected Model or BasePart")
    local copy=assert(source:Clone(),"Source is not Archivable")
@@ -11907,20 +11920,37 @@ do
    for k,v in pairs(materials) do counts[k]=v end
    return {total=#parts,visible=visible,size=dims,materials=counts}
   end
-  function c:Destroy() row:Destroy() end
-  row.Destroying:Connect(function() model=nil;grid=nil;parts={};materials={};visible=0 end)
+  local function release()
+   if disposed then return end
+   disposed=true
+   if activeGesture and panel.ui.gesture==activeGesture then panel.ui:_cancelGesture() end
+   activeGesture=nil
+   model=nil;grid=nil;parts={};materials={};visible=0
+   center,dims,radius=Vector3.zero,Vector3.zero,1
+  end
+  function c:Destroy() release();row:Destroy() end
+  row.Destroying:Connect(release)
+  vp.Destroying:Connect(release)
   vp:GetPropertyChangedSignal("AbsoluteSize"):Connect(render)
   vp.InputBegan:Connect(function(input)
    local x,y=yaw,pitch
    local prior=panel.body.ScrollingEnabled
    if panel.ui:_begin(input,function(_,delta)
     yaw=x-delta.X*.45;pitch=math.clamp(y+delta.Y*.45,-90,90);render()
-   end,function() if panel.body.Parent then panel.body.ScrollingEnabled=prior end end) then
+   end,function()
+    activeGesture=nil
+    if panel.body.Parent then panel.body.ScrollingEnabled=prior end
+   end) then
+    activeGesture=panel.ui.gesture
     panel.body.ScrollingEnabled=false
    end
   end)
-  if opts.model then c:SetModel(opts.model) end
-  return c:SetView(opts.view or "Iso")
+  local ok,err=pcall(function()
+   c:SetView(opts.view or "Iso")
+   if opts.model then c:SetModel(opts.model) end
+  end)
+  if not ok then c:Destroy();error(err,2) end
+  return c
  end
  Panel.Viewport3D=Panel.LocalViewport
  function Panel:ViewportControls(view)
